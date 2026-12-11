@@ -1,0 +1,6 @@
+{
+  "name": "KneeSense",
+  "description": "A Portable System for Knee-Movement Assessment, Bilateral Gait Analysis, Plantar Pressure Monitoring, and Longitudinal Research (VK26-IITI-HT-0186).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

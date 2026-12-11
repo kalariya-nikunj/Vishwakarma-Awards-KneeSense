@@ -1,0 +1,1319 @@
+# KNEESENSE — COMPLETE MASTER DEVELOPMENT PROMPT
+## Intelligent Knee Movement Assessment, Gait Analysis & Pressure Monitoring Dashboard
+
+### ROLE
+
+Act as a senior biomedical signal-processing engineer, biomechanics researcher, embedded systems engineer, software architect, data scientist, and healthcare UI/UX designer.
+
+You are responsible for taking the existing KneeSense prototype and developing a fully functional software platform that transforms wearable sensor data into meaningful knee movement measurements, gait analysis, plantar pressure analysis, and longitudinal research insights.
+
+This must be a working research-oriented application, not a static UI demonstration.
+
+You must understand both attached PDFs before starting:
+
+**DOCUMENT 1 — KneeSense Progress Report**
+
+This describes our actual project, hardware progress, PCB, enclosure, BLE acquisition, recorded CSV data, and planned software architecture.
+
+**DOCUMENT 2 — Scientific Research Paper**
+
+"A Wearable System for Knee Osteoarthritis: Based on Multimodal Physiological Signal Assessment and Intelligent Rehabilitation."
+
+Sensors, 2025, 25, 7334.
+
+DOI: https://doi.org/10.3390/s25237334
+
+Use this paper as the main scientific reference for gait analysis, biomechanical feature extraction, IMU processing, and plantar pressure analysis.
+
+Do not blindly copy the reference implementation. Adapt the algorithms to our actual hardware and validate their performance.
+
+---
+
+# PART A — UNDERSTAND OUR CURRENT PROJECT
+
+## 1. Project identity
+
+Project name: KneeSense
+
+Full title:
+
+"A Portable System for Knee-Movement Assessment and Longitudinal Monitoring Research"
+
+Application ID: VK26-IITI-HT-0186
+
+Primary objective:
+
+Develop an accessible wearable system that objectively measures knee movement and enables repeatable monitoring of knee function over time.
+
+The main purpose of the software is to help researchers understand:
+
+- How the knee moves during walking.
+- How much the knee bends and extends.
+- How walking patterns change.
+- How pressure is distributed across available foot sensor locations.
+- Whether movement measurements differ between the left and right legs.
+- Whether an individual's measurements change between repeated sessions.
+
+We are building a research and assessment platform, not a clinically approved diagnostic device.
+
+## 2. Existing hardware
+
+Our current hardware inventory is:
+
+- Four XIAO-based IMU sensor units.
+- Seeed XIAO nRF52840 Sense hardware.
+- Integrated six-axis IMU capability: accelerometer and gyroscope.
+- Bluetooth Low Energy communication.
+- FSR pressure sensor module.
+- Laptop-based data processing and visualization.
+
+The progress report documents a 50 Hz firmware sampling target and previously demonstrated BLE capture, CSV recording, and raw signal plotting.
+
+Treat the four-IMU configuration as the current project requirement, even though the older report demonstrates a two-node configuration.
+
+Do not assume that the FSR module has eight independent channels.
+
+Inspect its actual channel count and physical sensor arrangement before implementing pressure-distribution features.
+
+## 3. Suggested four-IMU anatomical placement
+
+Use this as the default configuration, subject to physical confirmation:
+
+| Sensor ID | Anatomical position |
+|---|---|
+| IMU_1 | Left thigh, above the knee |
+| IMU_2 | Left shank, below the knee |
+| IMU_3 | Right thigh, above the knee |
+| IMU_4 | Right shank, below the knee |
+
+The researcher must be able to change the sensor assignments.
+
+The system must never calculate knee angles using an incorrectly assigned sensor pair.
+
+For each leg, the knee flexion estimate should be derived from the relative orientation of the thigh and shank sensors.
+
+## 4. What is already demonstrated and what needs development?
+
+Previously demonstrated:
+
+- IMU data acquisition.
+- BLE communication.
+- CSV recording.
+- Raw accelerometer and gyroscope plots.
+- Two-node thigh/shank walking test.
+
+Main development requirements:
+
+- Four-node synchronization.
+- Calibration and quality validation.
+- Relative knee-angle estimation.
+- Gait event detection.
+- Gait parameter calculation.
+- FSR calibration and pressure analysis.
+- Meaningful dashboard.
+- Repeat-session analysis.
+- Automated reporting.
+
+Do not assume all the planned features already work.
+
+---
+
+# PART B — MAIN DEVELOPMENT OBJECTIVES
+
+Build the following six core capabilities:
+
+1. Reliable multi-IMU data acquisition.
+2. Accurate and validated knee movement estimation.
+3. Meaningful gait analysis.
+4. FSR-based pressure/load analysis.
+5. Longitudinal session monitoring.
+6. Research-friendly visual dashboard and automated reporting.
+
+The dashboard must provide meaningful interpretations rather than simply displaying raw sensor readings.
+
+---
+
+# PART C — SOFTWARE ARCHITECTURE
+
+First inspect the existing codebase and identify the current programming language, frameworks, firmware, and communication protocol.
+
+Do not migrate an existing working system without a valid technical reason.
+
+If the current project is primarily Python, retain its working acquisition and analysis modules.
+
+If the existing project is empty or requires a frontend/backend separation, use the following preferred stack:
+
+### Frontend
+
+- React.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- Recharts or an appropriate charting library.
+- Lucide icons.
+
+### Backend
+
+- Python.
+- FastAPI.
+- NumPy.
+- SciPy.
+- Pandas.
+- Pydantic.
+- SQLite.
+
+### Communication
+
+- Python BLE integration using Bleak when appropriate.
+- WebSockets for streaming measurements to the dashboard.
+- CSV import/export.
+- JSON session metadata.
+
+### Persistence
+
+- Local SQLite database.
+- Original CSV files.
+- JSON configuration files.
+- Calibration records.
+- Processed session data.
+
+Make the application usable offline on a Windows laptop.
+
+Do not introduce mandatory cloud dependencies.
+
+If Web Bluetooth or browser serial is unsuitable for the actual hardware, use a local Python acquisition service instead.
+
+### Suggested architecture
+
+Frontend
+↓
+Local Backend API
+↓
+Hardware Communication Layer
+↓
+Sensor Data Parser
+↓
+Timestamp Synchronization
+↓
+Signal Processing Engine
+↓
+Biomechanical Calculation Engine
+↓
+Insight Generation
+↓
+SQLite + CSV Storage
+
+Keep acquisition, calculation, persistence, and presentation separate.
+
+---
+
+# PART D — SENSOR DATA ACQUISITION
+
+## 1. Four-IMU acquisition
+
+Implement support for four independent IMU streams.
+
+Each sensor must have:
+
+- Device ID.
+- Configurable anatomical position.
+- Connection status.
+- Timestamp.
+- Sequence number, if available.
+- Accelerometer X, Y, Z.
+- Gyroscope X, Y, Z.
+- Quaternion W, X, Y, Z, if supplied by firmware or calculated in software.
+- Sampling frequency.
+- Calibration status.
+- Data-quality status.
+
+Preserve the original raw readings and their units.
+
+Verify whether accelerometer values are expressed in g or m/s².
+
+Verify whether gyroscope values are expressed in degrees/second or radians/second.
+
+Do not make assumptions based on graph appearance.
+
+## 2. Multi-device synchronization
+
+Build a dedicated clock synchronization service.
+
+Synchronize all sensor streams using timestamps.
+
+Account for:
+
+- Different device startup times.
+- Clock offsets.
+- Clock drift.
+- Missing data packets.
+- Duplicate timestamps.
+- Delayed BLE packets.
+- Irregular sampling intervals.
+
+Do not rely solely on packet arrival time for precise synchronization.
+
+Use sequence numbers and device timestamps when available.
+
+Display:
+
+- Number of received samples per device.
+- Effective sampling frequency.
+- Packet loss.
+- Timestamp offset.
+- Data synchronization status.
+
+The dashboard must clearly show whether the four devices are synchronized sufficiently for a valid knee-angle calculation.
+
+## 3. FSR data acquisition
+
+Build a flexible FSR acquisition interface.
+
+Normalize each sensor measurement to:
+
+- Timestamp.
+- Channel ID.
+- Raw ADC value or voltage.
+- Calibrated force, if calibration exists.
+- Calibrated pressure, only when the necessary calibration and contact-area information are available.
+
+Allow configuration of:
+
+- Number of FSR channels.
+- Physical location.
+- Left/right foot assignment.
+- Sensor type.
+- ADC resolution.
+- ADC reference voltage.
+- Calibration curve.
+
+Do not assume that raw ADC readings are force measurements.
+
+---
+
+# PART E — IMU CALIBRATION AND KNEE ANGLE ESTIMATION
+
+This is the most important scientific component of the project.
+
+## 1. Calibration wizard
+
+Create a step-by-step calibration interface.
+
+The calibration process should include:
+
+1. Connect all four IMUs.
+2. Verify the sensor identity.
+3. Assign each anatomical position.
+4. Check sensor mounting direction.
+5. Keep the subject stationary.
+6. Estimate gyroscope bias.
+7. Estimate initial gravity direction.
+8. Record the neutral standing posture.
+9. Perform guided knee flexion/extension calibration.
+10. Save the calibration parameters.
+
+The user should be able to repeat calibration whenever sensors are repositioned.
+
+Reject calibration when the sensor is moving excessively or its data quality is insufficient.
+
+## 2. Sensor fusion
+
+The XIAO nRF52840 Sense configuration uses six-axis IMU data.
+
+Therefore, use a suitable six-axis sensor fusion algorithm.
+
+Candidate algorithms:
+
+- VQF.
+- Madgwick IMU mode.
+- Mahony IMU mode.
+
+Inspect available libraries and implement a reliable option.
+
+Do not assume magnetometer readings exist.
+
+Do not claim magnetometer-based heading correction.
+
+Handle quaternion normalization, sensor mounting offsets, coordinate frames, and calibration offsets correctly.
+
+Six-axis orientation estimation is subject to heading/yaw drift. Explicitly account for this limitation.
+
+## 3. Relative knee orientation
+
+For the left leg:
+
+- Thigh orientation = Left thigh IMU.
+- Shank orientation = Left shank IMU.
+
+For the right leg:
+
+- Thigh orientation = Right thigh IMU.
+- Shank orientation = Right shank IMU.
+
+Calculate relative segment orientation using consistently defined quaternion conventions.
+
+Conceptually:
+
+q_relative = inverse(q_thigh) × q_shank
+
+The actual multiplication order must follow the selected coordinate-frame convention.
+
+Do not simply subtract independent Euler angles.
+
+Extract the knee flexion/extension component using a calibrated anatomical coordinate system and a suitable joint-axis or swing-twist decomposition approach.
+
+Verify the axis conventions with controlled movement experiments.
+
+## 4. Knee movement features
+
+Calculate the following for each leg:
+
+- Current knee flexion angle.
+- Current knee extension estimate.
+- Minimum angle during movement.
+- Maximum angle during movement.
+- Knee range of motion (ROM).
+- Mean flexion angle per movement cycle.
+- Peak flexion angle per cycle.
+- Extension/flexion timing.
+- Cycle-to-cycle variability.
+
+Allow selection of a specific gait cycle or time interval.
+
+Provide:
+
+- Left knee waveform.
+- Right knee waveform.
+- Combined comparison.
+- Flexion/extension visualization.
+- Cycle overlay.
+
+Label every angle as an IMU-derived estimate.
+
+The neutral calibration angle must be documented.
+
+Do not call the measurement an exact clinical knee angle without comparison against a suitable reference instrument.
+
+---
+
+# PART F — GAIT ANALYSIS ENGINE
+
+Create a dedicated gait-analysis module.
+
+The reference paper describes gait features under three broad categories:
+
+1. Spatiotemporal features.
+2. Kinematic features.
+3. Kinetic features.
+
+Implement only those measurements that can genuinely be supported by the installed hardware.
+
+## 1. Gait event detection
+
+Use:
+
+- FSR foot-contact transitions when suitable FSR placements are available.
+- Thigh and shank angular velocity patterns.
+- Accelerometer changes.
+- Relative knee movement.
+
+The detection algorithm must support a configurable event threshold and hysteresis.
+
+Detect:
+
+- Initial contact.
+- Foot loading.
+- Mid-stance, where supported.
+- Heel-off, where supported.
+- Toe-off.
+- Swing phase.
+
+The reference paper uses the following events:
+
+- IFC: Initial Heel Contact.
+- IMC: Initial Metatarsal Contact.
+- IFFC: Initial Forefoot Flat Contact.
+- HO: Heel Off.
+- LFC: Last Foot Contact.
+
+And these stance sub-phases:
+
+- ICP: Initial Contact Phase.
+- FFCP: Forefoot Contact Phase.
+- FFP: Flatfoot Phase.
+- FFPOP: Forefoot Push-off Phase.
+
+Implement all four detailed sub-phases only when actual sensor placement can distinguish the required heel and forefoot events.
+
+If the system only has a single contact sensor per foot, do not claim that it can independently distinguish all five events.
+
+Use a reduced event model and label it accordingly.
+
+## 2. Gait cycle
+
+Define a gait cycle as the interval between two consecutive heel contacts on the same side, whenever heel-contact data is available.
+
+Identify individual steps and complete gait cycles.
+
+Show:
+
+- Left gait cycle.
+- Right gait cycle.
+- Detected events.
+- Stance phase.
+- Swing phase.
+- Event confidence.
+- Cycle validity.
+
+Display the gait event timeline.
+
+## 3. Step count
+
+Calculate:
+
+- Total step count.
+- Left step count.
+- Right step count.
+
+Use validated event detection and suppress duplicate events using refractory periods and event state logic.
+
+Do not count arbitrary IMU peaks as steps without validation.
+
+## 4. Cadence
+
+Use:
+
+Cadence = Number of valid steps / Duration in minutes.
+
+Display in steps/minute.
+
+Show average cadence and cadence over time.
+
+## 5. Stance and swing
+
+Calculate:
+
+Stance duration = Foot contact end time − Foot contact start time.
+
+Swing duration = Next initial contact time − Previous contact end time.
+
+Calculate percentage of the gait cycle occupied by stance and swing.
+
+Use the FSR channel corresponding to the relevant foot whenever possible.
+
+## 6. Step length, stride length and speed
+
+The reference paper estimates step length by correcting forward acceleration using quaternion-based orientation and integrating the resulting acceleration.
+
+Study this approach, but do not copy it without adapting it to our sensor placement.
+
+Our IMUs are expected to be on the thigh and shank, not necessarily on the foot.
+
+Therefore, conventional foot-mounted zero-velocity-update assumptions may not apply.
+
+Implement the following approach:
+
+- Primary validation using a measured walking distance.
+- Step and stride event counts.
+- Distance per step where reference distance is known.
+- Walking speed calculated using measured distance and elapsed time.
+
+An optional experimental IMU displacement estimator may be implemented, but it must be marked experimental until independently validated.
+
+Double integration without suitable drift correction is not an acceptable basis for claiming reliable walking distance.
+
+Display unavailable or unvalidated stride-length estimates as such rather than inventing numerical results.
+
+---
+
+# PART G — PRESSURE DISTRIBUTION ANALYSIS
+
+Create a separate Pressure Analysis module.
+
+Study the reference paper's Section 2.2.1 and Section 2.4.2.
+
+The reference system used eight FSR sensors distributed across the foot.
+
+Our actual FSR arrangement may differ.
+
+The dashboard must support only configured and physically installed sensors.
+
+## 1. FSR location configuration
+
+Allow researchers to assign each channel to locations such as:
+
+- Heel.
+- Medial heel.
+- Lateral heel.
+- Midfoot.
+- Medial midfoot.
+- Lateral midfoot.
+- Forefoot.
+- First metatarsal.
+- Second/third metatarsal region.
+- Fourth/fifth metatarsal region.
+- Toe.
+
+These are optional anatomical assignments, not assumed installed locations.
+
+## 2. FSR calibration
+
+Develop an individual sensor calibration workflow.
+
+Steps:
+
+1. Record the unloaded baseline.
+2. Apply known loads.
+3. Record multiple ADC or voltage readings.
+4. Repeat each reference load several times.
+5. Plot the calibration response.
+6. Fit a suitable model.
+7. Evaluate the fitting error.
+8. Save the sensor-specific calibration parameters.
+
+Account for:
+
+- Sensor non-linearity.
+- Hysteresis.
+- Flexible insole deformation.
+- Sensor repeatability.
+- Saturation.
+
+Prefer calibration on the same mounting surface used during actual gait tests.
+
+Do not borrow the reference paper's FSR calibration values.
+
+Do not convert raw ADC values directly into Newtons.
+
+Do not report kPa without a defensible contact-area measurement and pressure calibration.
+
+## 3. Pressure filtering
+
+The reference research uses an adaptive weighted sliding filter to suppress noise while preserving abrupt transitions and local pressure peaks.
+
+Implement an appropriate adaptive filtering approach.
+
+The algorithm must preserve:
+
+- Rapid contact transitions.
+- Pressure peaks.
+- Heel loading events.
+- Forefoot push-off events.
+
+Allow selection between raw and filtered signals.
+
+Show the original and filtered waveform together.
+
+## 4. Pressure features
+
+Calculate:
+
+### Peak force/load
+
+Maximum calibrated force during a selected period or gait cycle.
+
+### Pressure peak
+
+Only show when valid pressure values in pressure units are available.
+
+### Impulse
+
+Numerically integrate force over time using the trapezoidal rule.
+
+If the input is force in Newtons, the resulting unit is N·s.
+
+If the input is pressure, document the resulting unit separately.
+
+### Relative channel contribution
+
+Contribution (%) = Channel impulse / Total configured channel impulse × 100.
+
+Calculate only when all compared channels have compatible calibration and measurement units.
+
+Otherwise show relative raw-signal contribution and label it correctly.
+
+### Additional features
+
+- Average load per channel.
+- Peak load per channel.
+- Load duration.
+- Contact duration.
+- Heel versus forefoot load.
+- Medial versus lateral load, only if sensors are physically positioned accordingly.
+- Left/right comparison, when both feet are instrumented.
+- Load distribution over time.
+
+## 5. Pressure visualization
+
+Create:
+
+- Foot-shaped sensor map.
+- Individual channel indicators.
+- Pressure/load bar charts.
+- Real-time waveforms.
+- Pressure comparison between gait cycles.
+- Load contribution chart.
+- Peak pressure comparison.
+
+If enough sensors exist in known spatial positions, use a calibrated spatial heatmap.
+
+If the hardware has only one or two sensors, do not display a fabricated full-foot heatmap.
+
+A direct sensor-location map with individual values is preferable.
+
+Never interpret plantar pressure as a direct measurement of internal knee joint force.
+
+---
+
+# PART H — SIGNAL QUALITY GATES
+
+This project specifically includes a quality-gate concept.
+
+Make it a central part of the dashboard rather than an afterthought.
+
+Before calculating or interpreting biomechanical features, verify:
+
+## Gate 1: Packet completeness
+
+Are all expected sensor packets available?
+
+## Gate 2: Timestamp alignment
+
+Are the four IMU streams sufficiently synchronized?
+
+## Gate 3: Calibration validity
+
+Were all sensors calibrated with the correct physical positions?
+
+## Gate 4: Signal quality
+
+Are there missing packets, flatline sensors, excessive noise, saturation or suspicious spikes?
+
+## Gate 5: Movement validity
+
+Did the participant actually perform the selected protocol?
+
+## Gate 6: Repeatability
+
+Are there sufficient valid movement cycles for comparison?
+
+The system must generate one of three statuses:
+
+- COMPLETE: Required data and quality checks passed.
+- REPEAT REQUIRED: Data quality or protocol was insufficient.
+- WITHHELD: A calculation cannot be trusted or the necessary hardware is absent.
+
+Do not silently calculate meaningless values from incomplete data.
+
+Each derived measurement must carry a data-quality status.
+
+---
+
+# PART I — MOVEMENT PROTOCOLS
+
+Build guided testing protocols.
+
+The first version must support:
+
+1. Normal walking.
+2. Sit-to-stand.
+3. Knee flexion.
+4. Knee extension.
+5. Stationary calibration.
+6. Free movement recording.
+
+Each protocol must provide:
+
+- Instructions to the user.
+- Countdown.
+- Recording status.
+- Duration.
+- Sensor quality checks.
+- Completed repetition count.
+- Protocol completion status.
+
+Do not mix different protocols in the same comparison.
+
+For longitudinal analysis, compare equivalent protocols and conditions.
+
+---
+
+# PART J — MEANINGFUL RESEARCH INSIGHTS
+
+Build a transparent interpretation engine.
+
+Do not simply display numbers.
+
+For every meaningful observation, show:
+
+1. What changed?
+2. Which measurements support the observation?
+3. How much did they change?
+4. What was the previous baseline?
+5. How many valid cycles were analyzed?
+6. Was signal quality acceptable?
+7. What are the limitations?
+
+Example observations:
+
+- Left and right knee ROM differ.
+- Cadence changed between sessions.
+- Step timing became more variable.
+- Stance duration differs between legs.
+- Pressure distribution shifted between configured foot regions.
+- Peak load increased in a particular configured sensor.
+- Average movement range changed.
+- Gait cycle variability increased.
+
+These observations must be generated using actual data and clearly defined calculation rules.
+
+Do not invent abnormality scores or diagnostic thresholds.
+
+Do not classify a subject as having KOA from wearable sensor readings.
+
+## Within-subject baseline
+
+Use personal baseline comparison as the primary interpretation method.
+
+For each participant:
+
+- Save a baseline session.
+- Store protocol details.
+- Record calibration settings.
+- Record session conditions.
+- Compare follow-up sessions.
+- Calculate absolute differences.
+- Calculate percentage differences where mathematically valid.
+
+For example:
+
+Baseline ROM = 65 degrees.
+
+Follow-up ROM = 72 degrees.
+
+Change = +7 degrees.
+
+Percentage change = 10.77%.
+
+Label this as a measured change, not proof of clinical recovery.
+
+---
+
+# PART K — DASHBOARD PAGES
+
+Create a professional dashboard with a persistent sidebar.
+
+## PAGE 1: OVERVIEW
+
+Display:
+
+- Active session status.
+- Four IMU device cards.
+- FSR status.
+- Connection health.
+- Total steps.
+- Cadence.
+- Walking speed, if validated.
+- Left knee ROM.
+- Right knee ROM.
+- Available pressure summary.
+- Session duration.
+- Data quality status.
+
+Include a live activity visualization.
+
+Include a session summary.
+
+Include meaningful alerts.
+
+## PAGE 2: LIVE SENSOR MONITORING
+
+Display:
+
+### Four IMUs
+
+For each device:
+
+- Connection status.
+- Anatomical assignment.
+- Accelerometer X/Y/Z.
+- Gyroscope X/Y/Z.
+- Orientation.
+- Sampling rate.
+- Packet loss.
+- Calibration status.
+
+Provide individual and combined signal plots.
+
+### FSR
+
+Display actual installed FSR channels.
+
+Show live raw and calibrated readings.
+
+Provide a channel health check.
+
+Allow pausing and resuming the live visualization without corrupting session recording.
+
+## PAGE 3: KNEE MOVEMENT
+
+Show:
+
+- Left knee flexion/extension waveform.
+- Right knee flexion/extension waveform.
+- Left/right overlay.
+- Knee ROM cards.
+- Maximum flexion.
+- Average flexion.
+- Extension range.
+- Cycle-to-cycle variability.
+- Bilateral comparison.
+
+Include a visual lower-limb representation.
+
+Allow selecting a gait cycle to inspect its movement curve.
+
+## PAGE 4: GAIT ANALYSIS
+
+Display:
+
+- Total steps.
+- Left steps.
+- Right steps.
+- Cadence.
+- Step duration.
+- Stride duration.
+- Step length.
+- Stride length.
+- Walking speed.
+- Stance time.
+- Swing time.
+- Gait cycle duration.
+- Gait event visualization.
+- Available stance sub-phases.
+
+Provide a detailed timeline and comparison between gait cycles.
+
+Clearly mark unvalidated estimates.
+
+## PAGE 5: PRESSURE DISTRIBUTION
+
+Display:
+
+- Foot sensor layout.
+- Available FSR channels.
+- Raw readings.
+- Calibrated readings.
+- Peak force or pressure.
+- Impulse.
+- Contact duration.
+- Loading distribution.
+- Left/right comparison where supported.
+
+Do not display unavailable values as zero.
+
+## PAGE 6: HISTORY AND COMPARISON
+
+Store multiple sessions.
+
+Allow:
+
+- Participant pseudonym/ID.
+- Session date and time.
+- Protocol.
+- Notes.
+- Baseline selection.
+- Follow-up comparison.
+- Before/after graphs.
+- Longitudinal trends.
+
+Include filters by participant and date.
+
+Generate CSV and JSON exports.
+
+## PAGE 7: DEVICE SETUP AND CALIBRATION
+
+Include:
+
+- Device discovery.
+- Four IMU configuration.
+- Anatomical mapping.
+- FSR channel mapping.
+- BLE connection tests.
+- Sampling-rate configuration.
+- IMU calibration wizard.
+- FSR calibration wizard.
+- Axis orientation configuration.
+- Data-quality testing.
+- Firmware and device information.
+
+---
+
+# PART L — VISUAL DESIGN
+
+The interface must look like a professional biomedical engineering research dashboard.
+
+Design language:
+
+- Minimal.
+- Scientific.
+- Premium.
+- Clean.
+- Human-friendly.
+- Highly readable.
+- Medical/research oriented.
+
+Recommended palette:
+
+- Deep navy: primary text.
+- White: primary background.
+- Cool blue: sensor activity.
+- Teal: valid measurements.
+- Amber: caution.
+- Red: errors and invalid readings.
+- Soft grey: secondary surfaces.
+
+Avoid:
+
+- Neon colours.
+- Excessive gradients.
+- Generic AI dashboard layouts.
+- Clutter.
+- Excessive animations.
+- Decorative elements that consume chart space.
+
+Prioritize the visual presentation of measurements.
+
+Use responsive chart layouts with clearly labelled axes, units, and legends.
+
+Every scientific parameter must have an information tooltip explaining what it measures.
+
+---
+
+# PART M — DATA MANAGEMENT
+
+Store complete original sensor data separately from processed results.
+
+Record:
+
+- Session ID.
+- Participant pseudonym.
+- Test protocol.
+- Sensor configuration.
+- Sensor placement.
+- Calibration values.
+- Original readings.
+- Synchronized readings.
+- Processed signals.
+- Gait events.
+- Knee angle data.
+- Pressure data.
+- Signal-quality reports.
+- Derived measurements.
+
+Support:
+
+- Start recording.
+- Pause visualization.
+- Stop session.
+- Save session.
+- Import CSV.
+- Replay recorded data.
+- Export processed CSV.
+- Export raw CSV.
+- Export JSON.
+- Compare sessions.
+- Generate a research report.
+
+Implement automatic local saving and recovery from unexpected shutdowns wherever possible.
+
+Do not overwrite original raw data when changing algorithms.
+
+Allow old sessions to be reprocessed using updated algorithms.
+
+---
+
+# PART N — VALIDATION AND TESTING
+
+A working dashboard is not enough. The software must be scientifically testable.
+
+Create automated tests for all processing functions.
+
+## 1. IMU tests
+
+Test:
+
+- Correct timestamp handling.
+- Gyroscope bias correction.
+- Quaternion normalization.
+- Relative orientation.
+- Zero movement.
+- Known simulated angles.
+- Sensor noise.
+- Missing data.
+- Drift handling.
+
+Create synthetic sensor data with known movement patterns.
+
+Verify that calculated knee angles match the expected test values within defined tolerances.
+
+## 2. Knee-angle validation
+
+Compare estimates against a suitable reference:
+
+- Digital goniometer.
+- Validated motion capture.
+- Controlled known-angle fixture.
+
+Record the reference angle and calculated angle.
+
+Calculate:
+
+- Mean absolute error.
+- Root mean square error.
+- Mean bias.
+- Standard deviation of error.
+- Bland–Altman analysis where sufficient paired samples exist.
+
+Do not claim accuracy until testing is completed.
+
+## 3. Gait validation
+
+Use:
+
+- Manually counted steps.
+- Video event annotations.
+- Known walking distances.
+- Reference timing.
+
+Calculate error for:
+
+- Step count.
+- Cadence.
+- Stance duration.
+- Swing duration.
+- Walking speed.
+- Stride length, when validated.
+
+## 4. FSR validation
+
+Use known reference loads.
+
+Compare estimated force with the reference force gauge.
+
+Calculate:
+
+- Calibration error.
+- RMSE.
+- R-squared.
+- Repeatability.
+- Hysteresis.
+
+Test on the actual flexible mounting surface where possible.
+
+## 5. Software testing
+
+Perform:
+
+- Unit tests.
+- Integration tests.
+- CSV parser tests.
+- BLE disconnection tests.
+- Missing-packet tests.
+- Invalid-data tests.
+- Session persistence tests.
+- Dashboard rendering tests.
+
+No feature should be marked complete merely because a graph appears.
+
+---
+
+# PART O — SOFTWARE RELIABILITY RULES
+
+Follow these requirements throughout implementation:
+
+1. Use strict TypeScript types where TypeScript is used.
+2. Use clear Python type hints.
+3. Validate every incoming packet.
+4. Handle missing and invalid values.
+5. Prevent division by zero.
+6. Handle empty datasets.
+7. Handle irregular sampling.
+8. Handle disconnected devices.
+9. Use bounded real-time buffers.
+10. Avoid blocking the UI thread.
+11. Avoid excessive re-rendering.
+12. Use modular signal-processing services.
+13. Add meaningful error messages.
+14. Log errors with timestamps and device IDs.
+15. Avoid hardcoded hardware assumptions.
+16. Avoid uncalibrated physical-unit conversion.
+17. Keep raw and processed values separate.
+18. Make all filters and thresholds configurable.
+19. Document calculation equations.
+20. Test every derived parameter against known input data.
+
+Never use placeholder numerical values in hardware mode.
+
+In demo mode, make the simulated status unmistakable.
+
+---
+
+# PART P — REQUIRED DEVELOPMENT WORKFLOW
+
+Do not attempt to build everything in one unverified step.
+
+Work through these implementation stages.
+
+### STAGE 1: REPOSITORY AND HARDWARE AUDIT
+
+Inspect all existing source code.
+
+Understand the actual firmware data format.
+
+Check the current CSV structure.
+
+Identify sensor connection and communication methods.
+
+Read the two attached project documents.
+
+Create an implementation report explaining:
+
+- What currently works.
+- What is partially complete.
+- What is missing.
+- What needs to change.
+- What assumptions require verification.
+
+### STAGE 2: DATA PIPELINE
+
+Implement and test:
+
+- Sensor data parsers.
+- Data normalization.
+- Timestamp synchronization.
+- CSV import.
+- Signal-quality checks.
+
+Do not start with decorative UI development.
+
+### STAGE 3: MOVEMENT PROCESSING
+
+Implement and test:
+
+- IMU calibration.
+- Orientation estimation.
+- Relative knee-angle calculation.
+- Knee ROM.
+- Movement cycle detection.
+
+### STAGE 4: GAIT PROCESSING
+
+Implement and test:
+
+- Step detection.
+- Cadence.
+- Gait cycle.
+- Stance/swing.
+- Gait event detection.
+- Distance and speed estimates with validation.
+
+### STAGE 5: FSR PROCESSING
+
+Implement and test:
+
+- FSR calibration.
+- Filtering.
+- Contact detection.
+- Peak force.
+- Pressure/load impulse.
+- Distribution visualization.
+
+### STAGE 6: DASHBOARD
+
+Build all dashboard pages using real backend calculations.
+
+Integrate live data and session history.
+
+### STAGE 7: INSIGHTS AND REPORTING
+
+Implement:
+
+- Baseline comparisons.
+- Longitudinal trends.
+- Meaningful interpretations.
+- CSV/JSON exports.
+- Research session reports.
+
+### STAGE 8: FINAL VERIFICATION
+
+Run all tests.
+
+Test with existing CSV data.
+
+Test with synthetic data.
+
+Test hardware acquisition where available.
+
+Fix discovered errors.
+
+Document remaining unvalidated features honestly.
+
+---
+
+# PART Q — REQUIRED FINAL DELIVERABLES
+
+The final output must include:
+
+1. Fully functional KneeSense dashboard.
+2. Four-IMU data-acquisition interface.
+3. Configurable FSR interface.
+4. Calibration system.
+5. Knee movement analysis.
+6. Gait analysis engine.
+7. Pressure analysis engine.
+8. Data-quality monitoring.
+9. Historical session database.
+10. Repeat-session comparison.
+11. Research insights.
+12. CSV and JSON export.
+13. Automated tests.
+14. Hardware setup guide.
+15. Software installation guide.
+16. README with execution commands.
+17. Documentation of algorithms and formulas.
+18. Validation report identifying verified and unverified measurements.
+
+Provide a clean folder structure.
+
+Provide exact installation and startup commands for Windows.
+
+Make it possible to launch the offline laptop dashboard without complicated manual setup.
+
+---
+
+# MOST IMPORTANT FINAL INSTRUCTION
+
+Think like a biomedical researcher, not just a frontend developer.
+
+Our goal is to turn raw sensor data into meaningful biomechanical understanding.
+
+Every displayed measurement must have:
+
+- A clear scientific definition.
+- A documented calculation method.
+- Correct units.
+- A source sensor.
+- A calibration status.
+- A signal-quality status.
+- A validation status.
+
+Never fabricate accuracy, physical measurements, medical conclusions, or research outcomes.
+
+If the actual hardware cannot support a specific calculation, explain the limitation and implement the best valid alternative.
+
+Do not stop after designing the dashboard.
+
+Actually implement the application, connect the processing modules, test the calculations, fix errors, and provide complete instructions to run the finished project.
+
+The result must be a research-grade, reliable, understandable, and extensible KneeSense software platform.
