@@ -86,3 +86,23 @@ npm start
 3. **Calibrate Before Recording:**
    - Open **Device & Calibration** → verify unique segment mapping → run the **Stationary Neutral Calibration** while the participant stands still for 2–4 seconds.
    - Configure only physically installed FSR channels and fit sensor-specific reference-load curves on your actual insole surface before interpreting Newtons or kPa.
+
+---
+
+## Video Marker Movement Analysis
+
+The standalone video marker module is in [`kneesense-markers/`](kneesense-markers/). It includes the React analysis page, Python pose/video pipeline, gait calculations, API router, schemas, and teammate setup guide.
+
+To add its package to this Round-3 app from a fresh clone:
+
+```powershell
+cd Round-3
+npm install ./kneesense-markers
+cd kneesense-markers
+npm run setup
+cd ..
+```
+
+Then follow [`TEAMMATE_QUICKSTART.md`](kneesense-markers/TEAMMATE_QUICKSTART.md) to mount the API router and render the page. For standalone use, run `npm run dev` inside `kneesense-markers` and open `http://127.0.0.1:3100`.
+
+**Model redistribution:** the bundled HALPE checkpoint's redistribution terms have not been confirmed. Read [`THIRD_PARTY_NOTICES.md`](kneesense-markers/THIRD_PARTY_NOTICES.md) before redistributing that model in a public repository.

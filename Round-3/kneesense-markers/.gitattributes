@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.onnx binary
+*.task binary
+*.mp4 binary
