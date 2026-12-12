@@ -2,22 +2,24 @@
 
 Firmware for the two KneeSense sensor pods. One source tree, flashed to both
 boards with a one-line role change. The pod streams raw IMU (and, on the shank,
-four insole FSR) samples over BLE in **packet layout v1**.
-
-The wire contract and the laptop-side decoder are **final** and live in the
-separate **HANDOFF reference bundle** (kept read-only), not in this repo. Links
-below point there with `../../HANDOFF/...`, relative to this file; if the bundle
-sits elsewhere on your machine, adjust the path.
-
-- Contract: [`DATA_FORMAT.md`](../../HANDOFF/04_software/DATA_FORMAT.md) section 3 (final).
-- The firmware is validated against the canonical decoder
-  [`kneesense_ble_adapter.py`](../../HANDOFF/01_hardware/firmware/kneesense_ble_adapter.py).
+four insole FSR) samples over BLE in **packet layout v1** (the final wire
+contract) and is validated byte-for-byte against the laptop-side BLE decoder.
 
 | File | What it is |
 |---|---|
 | [`kneesense_pod/kneesense_pod.ino`](kneesense_pod/kneesense_pod.ino) | The pod firmware (this document covers it). |
-| `HANDOFF/01_hardware/firmware/kneesense_ble_adapter.py` | Laptop-side BLE decoder (the logger's `--adapter`). The firmware must match it. |
-| `HANDOFF/01_hardware/firmware/check_adapter.py` | Decoder self-test, and the checker for a real `TEST_PATTERN` capture. |
+| [`tools/build_uf2.sh`](tools/build_uf2.sh) | Builds drag-and-drop `.uf2` images for both roles. |
+| [`tools/ble_test.py`](tools/ble_test.py) | Connects to the pods over BLE and checks the stream (HEALTHY / PROBLEM). |
+| [`tools/calibrate_pod.py`](tools/calibrate_pod.py) | Computes gyro bias / accel check / FSR baselines from a still capture. |
+| [`CALIBRATION.md`](CALIBRATION.md) | Calibration procedure (per-pod, per-insole, per-session). |
+
+**Quick BLE check** (confirm the pods connect and stream, needs `pip install bleak`):
+```bash
+python3 firmware/tools/ble_test.py            # both pods, ~5 s each
+python3 firmware/tools/ble_test.py --device KS-SHANK --seconds 8
+```
+It scans for `KS-THIGH` / `KS-SHANK`, subscribes, validates the v1 packets, and
+reports packet/sample counts, rate, `seq` gaps, firmware flags and a verdict.
 
 ## 1. Board
 
@@ -41,8 +43,8 @@ each board once with the matching setting.
 | `fsr_toe` | `A3` | shank | Big toe. |
 | 3V3 / GND | 3V3, GND | shank | Supply for the FSR dividers. |
 
-The thigh pod uses no analog pins. Pin → site mapping is fixed by
-`DATA_FORMAT.md` §1 and must not change without a contract decision.
+The thigh pod uses no analog pins. The pin → site mapping is part of the wire
+contract and must not change without a contract decision.
 
 ## 3. Build configuration
 
@@ -52,7 +54,6 @@ Edit the switches at the top of `kneesense_pod.ino`:
 |---|---|---|
 | `POD_ROLE` | `ROLE_THIGH` / `ROLE_SHANK` | Advertised name, `device_id`, and whether FSRs are read. Set per board. |
 | `OUTPUT_BLE` | `1` / `0` | `1` = BLE streaming (normal). `0` = USB-serial JSON bench fallback. |
-| `TEST_PATTERN` | `1` / `0` | `1` = emit the adapter's synthetic pattern instead of real sensors (for the integration check). |
 
 Flash the **thigh** board with `POD_ROLE ROLE_THIGH` and the **shank** board with
 `POD_ROLE ROLE_SHANK`.
@@ -84,11 +85,10 @@ then tune on the assembled insole so a firm stance lands roughly in the upper
 half of the range without clipping at 4095.
 
 **Record the actual resistor fitted at each site** (`heel`, `mt1`, `mt5`, `toe`)
-in every recording's `session.json → fsr_resistors_ohm` — the same values
-`DATA_FORMAT.md` §4 refers to. The thresholds and unloaded baselines the analysis
-uses depend on them.
+in every recording's `session.json → fsr_resistors_ohm`. The thresholds and
+unloaded baselines the analysis uses depend on them.
 
-## 5. Build and flash
+## 5. Build and flash (toolchain)
 
 The XIAO nRF52840 Sense board support comes from Seeed's **Seeed nRF52 Boards**
 package (`Seeeduino:nrf52`), which is built on the Adafruit nRF52 core.
@@ -100,8 +100,7 @@ package (`Seeeduino:nrf52`), which is built on the Adafruit nRF52 core.
 2. **Library Manager** → install **Seeed Arduino LSM6DS3**.
 3. Board: **Seeed XIAO nRF52840 Sense**. Open `kneesense_pod/kneesense_pod.ino`.
 4. Set `POD_ROLE`, **Upload**. If upload fails, double-tap **RESET** to enter the
-   UF2 bootloader and upload again (or copy the generated `.uf2` to the mounted
-   `XIAO-SENSE` drive).
+   UF2 bootloader and upload again (or use the drag-and-drop `.uf2` in §6).
 
 ### arduino-cli
 ```bash
@@ -118,39 +117,33 @@ arduino-cli compile -b Seeeduino:nrf52:xiaonRF52840Sense kneesense_pod
 arduino-cli upload -b Seeeduino:nrf52:xiaonRF52840Sense -p <PORT> kneesense_pod
 ```
 
-To build the other board, pass the role as a flag instead of editing the file:
+To build the other board without editing the file, pass the role as a flag:
 `--build-property "compiler.cpp.extra_flags=-DPOD_ROLE=ROLE_THIGH"` (or
-`-DOUTPUT_BLE=0`, `-DTEST_PATTERN=1`).
+`-DOUTPUT_BLE=0` for the bench build).
 
-> **Verified.** All four role/mode builds compile and link cleanly for
+> **Verified.** Both role builds compile and link cleanly for
 > `Seeeduino:nrf52:xiaonRF52840Sense` (arduino-cli 1.3.0, Seeed nRF52 1.1.13,
-> Seeed LSM6DS3 2.0.8). The full BLE build uses ~15% of flash and ~7% of RAM.
-> The upload/UF2 step needs `python` on `PATH`; DFU packaging via the Adafruit
-> variant needs `adafruit-nrfutil`.
+> Seeed LSM6DS3 2.0.8); the BLE build uses ~15% of flash and ~7% of RAM.
 
-## 6. First integration check (TEST_PATTERN)
+## 6. UF2 drag-and-drop (no uploader needed)
 
-This is the check `DATA_FORMAT.md` §3 asks for. It needs no sensors moving — the
-firmware emits a deterministic pattern the checker knows. Run the decoder tools
-from the HANDOFF bundle (paths below assume the project root that holds both this
-repo and the `HANDOFF/` folder).
+The quickest way to flash: build a `.uf2` and copy it onto the board's bootloader
+drive. No serial port, no uploader tool.
 
-1. Decoder self-test (no hardware):
-   ```bash
-   cd HANDOFF/01_hardware/firmware && python3 check_adapter.py
-   ```
-2. Build both boards with `TEST_PATTERN 1`, flash, and record with the logger
-   (both pods nearby, Bluetooth on). The logger writes `KS-*_raw.csv` into the
-   session folder.
-3. Verify the capture against the pattern (point it at the session folder the
-   logger wrote, which holds the `KS-*_raw.csv` files):
-   ```bash
-   cd HANDOFF/01_hardware/firmware && python3 check_adapter.py <path/to/session_dir>
-   ```
-   It reports, per pod: sample count, **pattern mismatches** (must be 0), missing
-   samples (`seq` gaps), measured rate, and min/max timestamp step. Confirm the
-   rate and a zero mismatch count on the real pods, then rebuild with
-   `TEST_PATTERN 0` for normal captures.
+```bash
+firmware/tools/build_uf2.sh          # builds both roles into firmware/uf2/
+```
+
+This compiles each role and converts the `.hex` to a `.uf2` (nRF52840 family
+`0xADA52840`), producing:
+
+- `kneesense_pod_SHANK.uf2`
+- `kneesense_pod_THIGH.uf2`
+
+To flash: **double-tap RESET** on the XIAO → a drive named **`XIAO-SENSE`**
+mounts → **drag the matching `.uf2` onto it**. The board reboots running the new
+firmware. (Requires `python3`; the script finds the installed Seeed core's
+`uf2conv.py` automatically.)
 
 ## 7. USB-serial bench mode
 
@@ -182,5 +175,5 @@ lines.
   new one flagged `OVERFLOW`. This avoids the earlier sketch's bug of assigning a
   later reading the wrong sequence number after the buffer filled.
 
-The wire layout, test pattern, clock unwrap and all four flags are checked
-byte-for-byte against `kneesense_ble_adapter.py`.
+The wire layout, clock unwrap and all four flags are validated byte-for-byte
+against the BLE decoder.

@@ -3,8 +3,7 @@
  * ===================================================
  * Board : Seeed Studio XIAO nRF52840 Sense  (onboard LSM6DS3TR-C IMU)
  * Core  : Adafruit nRF52  (Bluefruit BLE stack)
- * Spec  : HANDOFF/04_software/DATA_FORMAT.md section 3 (final v1 contract)
- * Decoder it must match : HANDOFF/01_hardware/firmware/kneesense_ble_adapter.py
+ * Spec  : KneeSense packet layout v1 (final wire contract)
  *
  * One firmware, two boards. Choose the role below and flash each board once:
  *     POD_ROLE == ROLE_THIGH  -> advertises "KS-THIGH", device_id 1, motion only
@@ -15,9 +14,8 @@
  * notifications enabled; subscribing starts the stream, disconnecting ends it.
  * There is no start/stop command.
  *
- * Build switches (top of file):
+ * Build switch (top of file):
  *   OUTPUT_BLE    1 = stream over BLE (normal)       0 = USB-serial JSON bench mode
- *   TEST_PATTERN  1 = emit the adapter's test pattern instead of real sensors
  */
 
 /* ----------------------------------------------------------------------- *
@@ -32,9 +30,6 @@
 #endif
 #ifndef OUTPUT_BLE
   #define OUTPUT_BLE    1          // 1 = BLE, 0 = USB-serial JSON bench fallback
-#endif
-#ifndef TEST_PATTERN
-  #define TEST_PATTERN  0          // 1 = synthetic pattern (check_adapter.py), 0 = sensors
 #endif
 
 /* ----------------------------------------------------------------------- *
@@ -60,7 +55,7 @@
 #define SAMPLE_PERIOD_US 10000UL    // 100 Hz
 #define LATE_THRESH_US  15000UL     // a tick gap wider than this -> LATE
 
-// Header flag bits (DATA_FORMAT.md section 3)
+// Header flag bits (packet layout v1)
 #define FLAG_HAS_FSR    0x01
 #define FLAG_LATE       0x02
 #define FLAG_IMU_ERROR  0x04
@@ -101,7 +96,9 @@ static volatile uint16_t g_mtu        = BLE_GATT_ATT_MTU_DEFAULT;   // 23 until 
  *  Sensor driver
  * ----------------------------------------------------------------------- */
 LSM6DS3 imu(I2C_MODE, 0x6A);        // XIAO nRF52840 Sense onboard IMU
-static bool g_imuReady = false;
+static volatile bool g_imuReady = false;
+static uint16_t g_imuRetryTicks = 0;   // ticks since last IMU re-init attempt
+#define IMU_RETRY_TICKS 100            // retry init about once per second
 
 #if HAS_FSR
 static const uint8_t FSR_PINS[4] = { A0, A1, A2, A3 };  // heel, mt1, mt5, toe
@@ -134,6 +131,8 @@ static volatile bool     g_overflowPending = false; // a drop awaiting its flag
 static int16_t           g_lastMotion[6]  = {0,0,0,0,0,0};
 static uint32_t          g_lastSampleUs   = 0;
 static bool              g_haveLastSample = false;
+// Last time each fault was seen (millis); 0 = never. Drives the status LED.
+static volatile uint32_t g_lastLateMs = 0, g_lastOvfMs = 0;
 
 static inline uint16_t ringNext(uint16_t i) { return (uint16_t)((i + 1) % RING_LEN); }
 static inline bool     ringEmpty()          { return g_head == g_tail; }
@@ -145,20 +144,15 @@ static inline bool     ringFull()           { return ringNext(g_head) == g_tail;
  * ----------------------------------------------------------------------- */
 SoftwareTimer sampleTimer;
 
-static void readMotion(int16_t out[6], bool &err, uint32_t seq) {
-#if TEST_PATTERN
-  // Exact values from kneesense_ble_adapter.test_pattern(device, seq).
-  uint32_t s = seq;
-  out[0] = (int16_t)(s & 0x7FFF);        // ax
-  out[1] = (int16_t)(-(int32_t)(s & 0x7FFF)); // ay
-  out[2] = 1000;                         // az
-  out[3] = (int16_t)(s % 360);           // gx
-  out[4] = (int16_t)(-(int32_t)(s % 360)); // gy
-  out[5] = 0;                            // gz
-  err = false;
-  return;
-#else
-  if (!g_imuReady) { for (int i = 0; i < 6; i++) out[i] = 0; err = true; return; }
+static void readMotion(int16_t out[6], bool &err) {
+  if (!g_imuReady) {                      // keep retrying; repeat last motion meanwhile
+    if (++g_imuRetryTicks >= IMU_RETRY_TICKS) {
+      g_imuRetryTicks = 0;
+      g_imuReady = (imu.begin() == 0);
+    }
+    err = true;                           // out[] untouched -> caller repeats
+    return;
+  }
   int16_t ax, ay, az, gx, gy, gz;
   int st = 0;   // OR of status_t results (IMU_SUCCESS == 0)
   st |= imu.readRegisterInt16(&gx, LSM6DS3_OUTX_L_G);
@@ -171,24 +165,15 @@ static void readMotion(int16_t out[6], bool &err, uint32_t seq) {
   out[0] = ax; out[1] = ay; out[2] = az;
   out[3] = gx; out[4] = gy; out[5] = gz;
   err = false;
-#endif
 }
 
 #if HAS_FSR
-static void readFsr(uint16_t out[4], uint32_t seq) {
-#if TEST_PATTERN
-  uint32_t s = seq;
-  out[0] = (uint16_t)(s % 4096);
-  out[1] = (uint16_t)((s + 1024) % 4096);
-  out[2] = (uint16_t)((s + 2048) % 4096);
-  out[3] = (uint16_t)((s + 3072) % 4096);
-#else
+static void readFsr(uint16_t out[4]) {
   for (int i = 0; i < 4; i++) {
     int v = analogRead(FSR_PINS[i]);     // 12-bit: 0..4095
     if (v < 0) v = 0; if (v > 4095) v = 4095;
     out[i] = (uint16_t)v;
   }
-#endif
 }
 #endif
 
@@ -201,23 +186,28 @@ static void sampleTick(TimerHandle_t) {
   bool late = g_haveLastSample && ((uint32_t)(now - g_lastSampleUs) > LATE_THRESH_US);
   g_lastSampleUs = now;
   g_haveLastSample = true;
+  if (late) g_lastLateMs = millis() | 1;
 
   // Read sensors. Start from the previous motion values so that an IMU read
   // error leaves the sample repeating the last good reading (per the spec).
   int16_t motion[6];
   bool imuErr = false;
   for (int i = 0; i < 6; i++) motion[i] = g_lastMotion[i];
-  readMotion(motion, imuErr, seq);
+  readMotion(motion, imuErr);
   for (int i = 0; i < 6; i++) g_lastMotion[i] = motion[i];
 #if HAS_FSR
   uint16_t fsr[4];
-  readFsr(fsr, seq);
+  readFsr(fsr);
 #endif
 
-  if (!g_streaming) return;              // seq still advanced; nothing queued
+  if (!g_streaming) {                    // seq still advanced; nothing queued
+    g_overflowPending = false;           // producer owns this flag
+    return;
+  }
 
   if (ringFull()) {                      // send buffer full -> drop, flag the next one
     g_overflowPending = true;
+    g_lastOvfMs = millis() | 1;
     return;                              // this seq is lost -> decoder sees a gap
   }
 
@@ -243,8 +233,16 @@ static inline void put_u32(uint8_t *p, uint32_t v) { p[0]=v; p[1]=v>>8; p[2]=v>>
 
 #if OUTPUT_BLE
 static uint16_t batchN() {
-  int payload = (int)g_mtu - 3 - HEADER_SIZE;   // ATT notify overhead = 3
-  if (payload < RECORD_SIZE) return 1;          // decoder still accepts n=1
+  uint16_t mtu = g_mtu;
+  if (g_connHandle != BLE_CONN_HANDLE_INVALID) {
+    BLEConnection *conn = Bluefruit.Connection(g_connHandle);
+    if (conn) {
+      mtu = conn->getMtu();
+      g_mtu = mtu;
+    }
+  }
+  int payload = (int)mtu - 3 - HEADER_SIZE;      // ATT notify overhead = 3
+  if (payload < RECORD_SIZE) return 0;          // even n=1 would exceed MTU-3: don't send
   int n = payload / RECORD_SIZE;
   if (n > MAX_SAMPLES) n = MAX_SAMPLES;
   return (uint16_t)n;
@@ -291,17 +289,41 @@ static uint16_t buildPacket(uint16_t start, uint16_t limit,
  *  BLE callbacks
  * ----------------------------------------------------------------------- */
 #if OUTPUT_BLE
+// g_tail is owned by loop(). Callbacks (BLE task) only request a reset; loop()
+// performs it, so there is a single writer and no race with buildPacket().
+static volatile bool g_resetReq = false;
 static void resetStreamState() {
-  g_tail = g_head;                  // discard anything queued
-  g_overflowPending = false;
+  g_resetReq = true;
 }
 
+// --- Connection whitelist -------------------------------------------------
+// Only ONE laptop may connect: its Bluetooth adapter address (bluetoothctl list),
+// bytes LSB-first. Currently 50:5A:65:78:2F:88.
+// Build with -DALLOWLIST_ENABLED=0 to accept any central.
+#ifndef ALLOWLIST_ENABLED
+  #define ALLOWLIST_ENABLED 1
+#endif
+static const uint8_t ALLOWED_PEER[6] = {0x88, 0x2F, 0x78, 0x65, 0x5A, 0x50};
+static bool peerAllowed(const uint8_t *addr) { return memcmp(addr, ALLOWED_PEER, 6) == 0; }
+
+static volatile uint32_t g_connMs = 0;     // when the current connection began
 void onConnect(uint16_t conn_handle) {
   g_connHandle = conn_handle;
+  g_connMs = millis();
   BLEConnection *conn = Bluefruit.Connection(conn_handle);
+#if ALLOWLIST_ENABLED
+  if (conn) {
+    ble_gap_addr_t a = conn->getPeerAddr();
+    if (!peerAllowed(a.addr)) {
+      Serial.printf("KneeSense: rejected %02X:%02X:%02X:%02X:%02X:%02X\n",
+                    a.addr[5], a.addr[4], a.addr[3], a.addr[2], a.addr[1], a.addr[0]);
+      conn->disconnect();
+      return;
+    }
+  }
+#endif
   if (conn) {
     conn->requestMtuExchange(247);
-    conn->requestConnectionParameter(8);   // 10 ms interval for throughput
     g_mtu = conn->getMtu();
   }
 }
@@ -313,12 +335,13 @@ void onDisconnect(uint16_t, uint8_t) {
   resetStreamState();
 }
 
-void onCccdWrite(uint16_t, BLECharacteristic *chr, uint16_t value) {
+void onCccdWrite(uint16_t conn_hdl, BLECharacteristic *chr, uint16_t value) {
   if (chr->uuid == bleData.uuid) {
     bool enabled = (value & 0x0001);        // notifications on?
     if (enabled && !g_streaming) {
       resetStreamState();                   // clean start; seq keeps running
-      g_mtu = Bluefruit.Connection(g_connHandle)->getMtu();
+      BLEConnection *conn = Bluefruit.Connection(conn_hdl);
+      if (conn) g_mtu = conn->getMtu();
     }
     g_streaming = enabled;
   }
@@ -364,6 +387,37 @@ static void printSampleJson(volatile Sample &s) {
 #endif
 
 /* ----------------------------------------------------------------------- *
+ *  Status LED (onboard RGB, active-low)
+ *    RED   fast blink     IMU not responding (retrying)
+ *    RED   solid          samples DROPPED (send buffer overflowed) in last 3 s
+ *    YELLOW solid         sampling LATE (missed 10 ms tick) in last 3 s
+ *    RED   solid (forever) BLE stack failed to start
+ *    BLUE  short blip /2s advertising, waiting for a laptop
+ *    BLUE  solid          connected, not yet subscribed
+ *    GREEN short blip /1s healthy and streaming
+ * ----------------------------------------------------------------------- */
+static void setLed(bool r, bool g, bool b) {
+  digitalWrite(LED_RED,   r ? LOW : HIGH);
+  digitalWrite(LED_GREEN, g ? LOW : HIGH);
+  digitalWrite(LED_BLUE,  b ? LOW : HIGH);
+}
+static bool recent(uint32_t t) { return t && (uint32_t)(millis() - t) < 3000; }
+
+static void updateLed() {
+  uint32_t ms = millis();
+  if (!g_imuReady)            { bool on = (ms / 150) & 1; setLed(on, 0, 0); return; }
+  if (recent(g_lastOvfMs))    { setLed(1, 0, 0); return; }
+  if (recent(g_lastLateMs))   { setLed(1, 1, 0); return; }
+#if OUTPUT_BLE
+  if (g_streaming)                                  setLed(0, (ms % 1000) < 60, 0);
+  else if (g_connHandle != BLE_CONN_HANDLE_INVALID) setLed(0, 0, 1);
+  else                                              setLed(0, 0, (ms % 2000) < 60);
+#else
+  setLed(0, (ms % 1000) < 60, 0);
+#endif
+}
+
+/* ----------------------------------------------------------------------- *
  *  Setup
  * ----------------------------------------------------------------------- */
 static void setupSensors() {
@@ -374,6 +428,9 @@ static void setupSensors() {
   imu.settings.gyroSampleRate  = 104;
   imu.settings.accelBandWidth  = 50;
   g_imuReady = (imu.begin() == 0);
+  if (!g_imuReady) Serial.println("KneeSense: IMU init FAILED (will retry)");
+  pinMode(LED_RED, OUTPUT); pinMode(LED_GREEN, OUTPUT); pinMode(LED_BLUE, OUTPUT);
+  setLed(0, 0, 0);
 #if HAS_FSR
   analogReadResolution(12);               // 0..4095
   for (int i = 0; i < 4; i++) pinMode(FSR_PINS[i], INPUT);
@@ -386,8 +443,14 @@ void setup() {
   setupSensors();
 
 #if OUTPUT_BLE
-  Bluefruit.begin();
-  Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);   // MTU up to 247, bigger queues
+  // SoftDevice bandwidth must be configured before Bluefruit.begin() so
+  // ATT MTU (up to 247) and HVN TX queues are allocated in SoftDevice RAM.
+  Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
+  if (!Bluefruit.begin()) {               // fatal: solid red
+    setLed(1, 0, 0);
+    Serial.println("KneeSense: BLE init FAILED");
+    while (true) delay(1000);
+  }
   Bluefruit.setTxPower(4);
   Bluefruit.setName(DEVICE_NAME);
   Bluefruit.Periph.setConnectCallback(onConnect);
@@ -405,7 +468,7 @@ void setup() {
   Bluefruit.Advertising.addService(podService);
   Bluefruit.ScanResponse.addName();
   Bluefruit.Advertising.restartOnDisconnect(true);
-  Bluefruit.Advertising.setInterval(32, 244);
+  Bluefruit.Advertising.setInterval(32, 80);    // 20 ms fast, 50 ms slow
   Bluefruit.Advertising.setFastTimeout(30);
   Bluefruit.Advertising.start(0);
 #else
@@ -421,11 +484,29 @@ void setup() {
  *  Main loop  --  drain the ring and transmit
  * ----------------------------------------------------------------------- */
 void loop() {
+  updateLed();
+
 #if OUTPUT_BLE
+  // A client that connects but never subscribes (e.g. a phone scanner app)
+  // would lock out the laptop: drop it after 10 s so we advertise again.
+  if (g_connHandle != BLE_CONN_HANDLE_INVALID && !g_streaming &&
+      (uint32_t)(millis() - g_connMs) > 10000) {
+    Bluefruit.disconnect(g_connHandle);
+    g_connMs = millis();
+  }
+#endif
+
+#if OUTPUT_BLE
+  if (g_resetReq) {                       // discard queued samples (connect/subscribe/disconnect)
+    g_resetReq = false;
+    g_tail = g_head;
+  }
   if (g_streaming && g_connHandle != BLE_CONN_HANDLE_INVALID && !ringEmpty()) {
     static uint8_t packet[HEADER_SIZE + MAX_SAMPLES * RECORD_SIZE];
     uint16_t consumed = 0;
-    uint16_t len = buildPacket(g_tail, batchN(), packet, &consumed);
+    uint16_t n = batchN();
+    if (n == 0) { delay(5); return; }     // MTU too small for even one sample: wait
+    uint16_t len = buildPacket(g_tail, n, packet, &consumed);
     if (consumed > 0) {
       if (bleData.notify(packet, len)) {
         for (uint16_t k = 0; k < consumed; k++) g_tail = ringNext(g_tail);
