@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "provenance": "SIMULATED",
+  "participant": "P00",
+  "leg": "right",
+  "visit_id": "SIMULATED_visit_1",
+  "visit_date": "2026-12-11",
+  "session_ids": ["SIMULATED_walk_1"],
+  "measurements": [
+    {
+      "name": "late_stance_min_knee_flexion_deg", "value": null, "unit": "deg",
+      "scope": "stride", "source": "paired_imus_insole",
+      "session_id": "SIMULATED_walk_1", "stride_index": 1, "n_strides": 0,
+      "flags": ["missing_standing_goniometer"]
+    },
+    {
+      "name": "stride_knee_rom_deg", "value": 54.0, "unit": "deg",
+      "scope": "stride", "source": "paired_imus_insole",
+      "session_id": "SIMULATED_walk_1", "stride_index": 1, "n_strides": 1, "flags": []
+    },
+    {
+      "name": "stride_time_s", "value": 1.04, "unit": "s",
+      "scope": "stride", "source": "shank_insole",
+      "session_id": "SIMULATED_walk_1", "stride_index": 1, "n_strides": 1, "flags": []
+    },
+    {
+      "name": "site_peak_above_baseline_counts", "value": 1600, "unit": "ADC counts",
+      "scope": "stride", "source": "shank_insole", "site": "heel",
+      "session_id": "SIMULATED_walk_1", "stride_index": 1, "n_strides": 1, "flags": []
+    },
+    {
+      "name": "walk_speed_m_s", "value": 1.25, "unit": "m/s",
+      "scope": "pass", "source": "course_stopwatch",
+      "session_id": "SIMULATED_walk_1", "n_strides": 0, "flags": []
+    },
+    {
+      "name": "walk_speed_m_s", "value": null, "unit": "m/s",
+      "scope": "visit", "source": "course_stopwatch",
+      "n_passes": 1, "n_strides": 0, "flags": ["incomplete_three_pass_visit"]
+    },
+    {
+      "name": "walk_speed_change_m_s", "value": null, "unit": "m/s",
+      "scope": "visit", "source": "course_stopwatch", "baseline_visit_id": null,
+      "n_passes": 1, "n_strides": 0, "flags": ["no_baseline", "incomplete_three_pass_visit"]
+    }
+  ]
+}

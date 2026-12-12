@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "provenance": "SIMULATED",
+  "session_id": "SIMULATED_walk_1",
+  "video_file": "SIMULATED_side_view.mp4",
+  "instrumented_leg": "right",
+  "width_px": 640,
+  "height_px": 480,
+  "method": "manual",
+  "frames": [
+    {
+      "frame_index": 120, "video_time_s": 2.0,
+      "points": {
+        "hip": {"x_px": 260, "y_px": 100}, "knee": {"x_px": 272, "y_px": 232}, "ankle": {"x_px": 240, "y_px": 348},
+        "right_heel": {"x_px": 225, "y_px": 366}, "right_toe": {"x_px": 282, "y_px": 378},
+        "left_heel": {"x_px": 308, "y_px": 365}, "left_toe": null,
+        "shank_pod_proximal": {"x_px": 272, "y_px": 245}, "shank_pod_distal": {"x_px": 265, "y_px": 271}
+      }
+    },
+    {
+      "frame_index": 121, "video_time_s": 2.0167,
+      "points": {
+        "hip": {"x_px": 264, "y_px": 100}, "knee": {"x_px": 279, "y_px": 231}, "ankle": {"x_px": 246, "y_px": 346},
+        "right_heel": {"x_px": 230, "y_px": 363}, "right_toe": {"x_px": 283, "y_px": 378},
+        "left_heel": {"x_px": 309, "y_px": 365}, "left_toe": {"x_px": 363, "y_px": 378},
+        "shank_pod_proximal": {"x_px": 278, "y_px": 244}, "shank_pod_distal": {"x_px": 271, "y_px": 270}
+      }
+    }
+  ]
+}

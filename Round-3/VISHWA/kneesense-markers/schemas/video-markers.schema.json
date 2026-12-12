@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KneeSense side-view marker tracks for one video clip",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "provenance", "session_id", "video_file", "instrumented_leg", "width_px", "height_px", "method", "frames"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "provenance": {"enum": ["RECORDED", "SIMULATED"]},
+    "session_id": {"type": "string", "minLength": 1, "description": "Match the wearable recording."},
+    "video_file": {"type": "string", "minLength": 1},
+    "instrumented_leg": {"enum": ["left", "right"]},
+    "width_px": {"type": "integer", "minimum": 1},
+    "height_px": {"type": "integer", "minimum": 1},
+    "method": {"enum": ["manual", "automatic", "automatic_reviewed"], "description": "How this set of tracks was produced. Keep the independent manual labels when assessing an automatic tracker."},
+    "calibration_file": {"type": "string", "minLength": 1, "description": "Optional clip-specific camera geometry and ground-plane reference for distances."},
+    "sync_cues": {
+      "type": "array", "minItems": 2,
+      "description": "Matched physical events near the start and end, in increasing time order, for comparison with this session's sensors.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["video_time_s", "shank_elapsed_s"],
+        "properties": {"video_time_s": {"$ref": "#/$defs/time"}, "shank_elapsed_s": {"$ref": "#/$defs/time"}}
+      }
+    },
+    "frames": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["frame_index", "video_time_s", "points"],
+        "properties": {
+          "frame_index": {"type": "integer", "minimum": 0, "description": "Zero-based index in the original clip."},
+          "video_time_s": {"$ref": "#/$defs/time", "description": "Frame presentation timestamp in seconds relative to the first displayed frame of the original clip."},
+          "points": {
+            "type": "object", "minProperties": 1,
+            "description": "Hip, knee, ankle and pod IDs refer to the instrumented leg. Shoe IDs refer to the wearer's anatomical side. Use the same selected keys in every annotated frame. Null means hidden or uncertain.",
+            "propertyNames": {"enum": ["hip", "knee", "ankle", "left_heel", "left_toe", "right_heel", "right_toe", "thigh_pod_proximal", "thigh_pod_distal", "shank_pod_proximal", "shank_pod_distal"]},
+            "additionalProperties": {"$ref": "#/$defs/point"}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": {"type": "number", "minimum": 0},
+    "point": {
+      "description": "Marker centre in original displayed-frame pixels. Origin top-left, x right, y down.",
+      "oneOf": [
+        {"type": "null"},
+        {"type": "object", "additionalProperties": false, "required": ["x_px", "y_px"], "properties": {"x_px": {"type": "number", "minimum": 0}, "y_px": {"type": "number", "minimum": 0}}}
+      ]
+    }
+  }
+}
