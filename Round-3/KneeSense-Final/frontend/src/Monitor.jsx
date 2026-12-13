@@ -354,21 +354,27 @@ function PacketInspector({ packets }) {
     </Section>
   );
 }
-export default function Monitor({ session, live, error, go }) {
+export default function Monitor({ session, live, error, go, inline = false }) {
   const [kind, setKind] = useState('g');
   const axes = imuAxis.map(([key, name]) => [kind + key, name]);
   const archived =
     ['complete', 'stopped', 'failed'].includes(session.state) && live && !live.cue && !live?.packets?.length;
+  if (session.capture_mode === 'camera') return (
+    <Empty icon={Activity} title="Camera walk" detail="Inspect the tracked movement or read the report for this video.">
+      <Action onClick={() => go('markers', { session: session.id })}>Review tracked video</Action>
+      <Action tier="primary" onClick={() => go('reports', { session: session.id })}>View walking report</Action>
+    </Empty>
+  );
   return (
     <>
-      <Problem message={error || live?.error} />
-      <div className="content-actions">
+      {!inline && <Problem message={error || live?.error} />}
+      {!inline && <div className="content-actions">
         <Badge value={live?.state || session.state} />
         <Action onClick={() => go('capture', { session: session.id })}>
           Capture controls <ArrowRight size={15} />
         </Action>
-      </div>
-      {archived ? (
+      </div>}
+      {!inline && (archived ? (
         <div className="notice">
           <span>
             The live buffer is unavailable for this saved recording. Open its quality review for the recorded
@@ -378,7 +384,7 @@ export default function Monitor({ session, live, error, go }) {
         </div>
       ) : (
         <Cue session={session} live={live} />
-      )}
+      ))}
       <div className="two-pods">
         {roles.map((role) => (
           <PodInfo

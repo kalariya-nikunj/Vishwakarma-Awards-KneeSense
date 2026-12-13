@@ -2,12 +2,20 @@
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 
 import google.auth
 import httpx
 from google.auth.exceptions import DefaultCredentialsError
 from google.cloud import firestore
+
+from . import interpretation
+from .reports import read, write
+
+# Duplicate clicks and concurrent requests for the same result share the saved interpretation.
+_AI_LOCKS = [Lock() for _ in range(16)]
 
 PROJECT = os.environ.get("KNEESENSE_FIREBASE_PROJECT", "kneesense-vishwa-round3")
 
@@ -83,6 +91,25 @@ def sync_summary(store, result, client=None):
                     for k in ("key", "value", "unit", "source", "n_strides", "flags")
                 }
                 for m in result["measures"]
+            ]
+            + [
+                {
+                    "key": m["key"],
+                    "value": m["value"],
+                    "unit": m["unit"],
+                    "source": m["source"],
+                    "n_observations": m["n_observations"],
+                    "n_strides": 0,
+                    "flags": [
+                        (
+                            "automatic_2d_estimate"
+                            if m["source"] == "camera_pose"
+                            else "reviewed_2d_observation"
+                        )
+                    ],
+                }
+                for group in ("measures", "reviewed")
+                for m in result.get("camera", {}).get(group, [])
             ],
         },
     )
@@ -94,68 +121,102 @@ def sync_summary(store, result, client=None):
     }
 
 
-def ai_reading_guide(result):
-    key = os.environ.get("OPENAI_API_KEY")
+def ai_reading_guide(result, folder, *, consent_ai, api_key=None):
+    if consent_ai is not True:
+        raise ValueError(
+            "Confirm permission to send this session’s coded measurements to OpenAI."
+        )
+    with _AI_LOCKS[hash(Path(folder)) % len(_AI_LOCKS)]:
+        return _interpret_measured_session(result, folder, api_key)
+
+
+def _interpret_measured_session(result, folder, api_key):
+    if result["provenance"] != "RECORDED" or not result["session"].get(
+        "participant_id"
+    ):
+        raise ValueError("AI interpretation requires a recorded participant session.")
+    facts = interpretation.evidence(result)
+    if not facts["measurements"]:
+        raise ValueError(
+            "Complete at least one usable measurement before requesting AI interpretation."
+        )
+    target = Path(folder) / "ai_interpretation.json"
+    cached = interpretation.saved_interpretation(result, read(target))
+    if cached:
+        return cached
+    key = api_key or os.environ.get("OPENAI_API_KEY")
     if not key:
         raise ValueError(
-            "Set OPENAI_API_KEY on the laptop to enable the reading guide."
+            "Run ./run.sh --ask-ai-key on the laptop and refresh Reports to enable AI interpretation."
         )
-    facts = result["patient_summary"]
-    if not facts or not any(m["value"] is not None for m in result["measures"]):
-        raise ValueError("Complete a measurement before requesting a reading guide.")
-    # The API ranks local sentence IDs by relevance. The actual wording and all numbers stay local.
-    topics = [
-        {"key": m["key"], "available": m["value"] is not None}
-        for m in result["measures"]
-        if m["core"]
-    ]
+    model = os.environ.get("KNEESENSE_OPENAI_MODEL", "gpt-4.1-mini")
     response = httpx.post(
         "https://api.openai.com/v1/responses",
-        timeout=25,
+        timeout=40,
         headers={"Authorization": "Bearer " + key},
         json={
-            "model": os.environ.get("KNEESENSE_OPENAI_MODEL", "gpt-4.1-mini"),
+            "model": model,
             "store": False,
-            "max_output_tokens": 180,
-            "instructions": "Choose an ordered list of the available measurement keys for a concise patient reading guide. Prioritize the easiest movement measure to understand. Use only supplied keys.",
-            "input": json.dumps(topics),
+            "max_output_tokens": 1000,
+            "instructions": (
+                "Analyze the measured movement in one session. Return one to six evidence-linked observations "
+                "using the provided operations and exact measurement keys. Include each available primary source "
+                "(camera_pose or reviewed_camera and, when present, shank_insole or paired_imus_insole). Prefer the most informative "
+                "relationships given the values, sample counts and quality. For paired_difference use a supplied "
+                "mae_deg measurement. Across modalities only these paired values compare the same time points. "
+                "For describe and paired_difference set second=null and relation=single. For other operations "
+                "give the direction of the first value relative to the second, rounding both to two decimals. "
+                "The observed knee arc is a clip-level 2D spread. Avoid claims about disease, age, normality, "
+                "causation, population norms or diagnosis. "
+            ),
+            "input": json.dumps(
+                {**facts, "operation_definitions": interpretation.OPERATIONS},
+                allow_nan=False,
+            ),
             "text": {
                 "format": {
                     "type": "json_schema",
-                    "name": "topic_order",
+                    "name": "movement_observations",
                     "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["keys"],
-                        "properties": {
-                            "keys": {"type": "array", "items": {"type": "string"}}
-                        },
-                    },
+                    "schema": interpretation.selection_schema(facts["measurements"]),
                 }
             },
         },
     )
     response.raise_for_status()
-    blocks = [
-        c["text"]
-        for item in response.json().get("output", [])
-        for c in item.get("content", [])
-        if c.get("type") == "output_text"
+    body = response.json()
+    if body.get("status") != "completed":
+        raise ValueError(
+            "OpenAI did not finish an interpretation. The measured report is available."
+        )
+    parts = [
+        part for item in body.get("output", []) for part in item.get("content", [])
     ]
-    if not blocks:
-        raise ValueError("The reading guide service returned no selection.")
-    choices = json.loads("".join(blocks)).get("keys", [])
-    lookup = {
-        m["key"]: f"{m['label']} was {m['value']:.2f} {m['unit']}. {m['meaning']}"
-        for m in result["measures"]
-        if m["core"] and m["value"] is not None
+    if any(part.get("type") == "refusal" for part in parts):
+        raise ValueError(
+            "OpenAI declined the interpretation. The measured report is available."
+        )
+    text = "".join(
+        part.get("text", "") for part in parts if part.get("type") == "output_text"
+    )
+    try:
+        selection = json.loads(text)
+    except (ValueError, TypeError):
+        raise ValueError(
+            "OpenAI returned an unreadable interpretation. The measured report is available."
+        )
+    sentences = interpretation.render(result, facts, selection)
+    saved = {
+        "fingerprint": interpretation.fingerprint(result, facts),
+        "selection": selection,
+        "model": model,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "consent_ai": True,
     }
-    ordered = [
-        lookup[x]
-        for x in dict.fromkeys(x for x in choices if isinstance(x, str))
-        if x in lookup
-    ]
-    if not ordered:
-        raise ValueError("No available measurement matched the reading guide.")
-    return {"message": " ".join(ordered), "sentences": ordered}
+    write(target, saved)
+    return {
+        "sentences": sentences,
+        "model": model,
+        "generated_at": saved["generated_at"],
+        "provider": "OpenAI",
+    }

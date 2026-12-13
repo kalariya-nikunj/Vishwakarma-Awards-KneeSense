@@ -252,6 +252,9 @@ class Run:
     packet_index: int = 0
     cues: list = field(default_factory=list)
     accepting: bool = False
+    camera_gate: asyncio.Event | None = None
+    camera_waiting: bool = False
+    camera_status: str | None = None
 
     @property
     def counters(self):
@@ -275,7 +278,7 @@ class Run:
 
     def write_status(self, status):
         hardware_check.write_json(self.folder / "capture_status.json", {
-            "status": status,
+            "status": status, "camera_handshake": self.camera_status,
             "pods": {r: {"samples": c.samples, "estimated_missing": c.missing,
                          "non_increasing_sequences": c.discontinuities, "invalid": c.invalid}
                      for r, c in self.counters.items()}})
@@ -398,6 +401,9 @@ class CaptureHub:
         with (folder / "session.json").open("x", encoding="utf-8") as file:
             json.dump(meta, file, indent=2, allow_nan=False)
         run = Run(folder, meta, selected)
+        if session.get("camera_handshake") is True:
+            run.camera_gate = asyncio.Event()
+            run.camera_status = "connecting_pods"
         run.write_status("connecting")
         self._runs[sid], self._active_id = run, sid
         if len(self._runs) > 8:
@@ -411,6 +417,15 @@ class CaptureHub:
             run.stop_requested.set()
             await asyncio.shield(run.task)
 
+    def camera_ready(self, session_id: str) -> dict:
+        run = self._runs.get(session_id)
+        if run and run.camera_gate and run.camera_gate.is_set():
+            return {"accepted": True}
+        if not run or not run.camera_waiting or run.camera_gate is None or run.stop_requested.is_set():
+            raise ValueError("This session is not waiting for its camera.")
+        run.camera_gate.set()
+        return {"accepted": True}
+
     def snapshot(self, session_id: str) -> dict:
         run = self._runs.get(session_id)
         if run is None:
@@ -421,6 +436,7 @@ class CaptureHub:
         elapsed = time.monotonic() - run.started if run.accepting and run.started is not None else run.elapsed
         cue = run.cues[-1] if run.cues else {}
         return {"session_id": session_id, "state": run.state, "cue": run.cue, "elapsed_s": elapsed,
+                "camera_waiting": run.camera_waiting, "camera_handshake": run.camera_status,
                 "cue_key": cue.get("key"), "cue_start_host_ns": str(cue["start_host_ns"]) if cue else None,
                 "capture_start_host_ns": str(run.cues[0]["start_host_ns"]) if run.cues else None,
                 "error": run.error, "pods": {r: p.values(run.decoder.FLAG_COUNTS.get(r, {})) for r, p in run.pods.items()},
@@ -503,11 +519,28 @@ class CaptureHub:
                         await client.start_notify(wire.NOTIFY_UUIDS[role], notify)
                     if run.failure.is_set():
                         raise RuntimeError(run.error)
+                    if run.camera_gate is not None:
+                        await self._await_camera(run)
                     await self._record_phases(run, (*streams.values(), journal))
                 finally:
                     # Pin the final operator cue to the recording boundary, before either Bleak disconnect.
                     closing = True
                     run.end_stream()
+
+    async def _await_camera(self, run, timeout=12):
+        # Both subscriptions are ready. Begin the clocks and cues after the browser
+        # starts its recorder, or continue with wearable data if the camera is lost.
+        run.camera_waiting = True
+        run.camera_status = "waiting_for_camera"
+        run.cue = "Both pods are connected. Starting the side-view camera."
+        run.write_status("connecting")
+        try:
+            await asyncio.wait_for(run.camera_gate.wait(), timeout=timeout)
+            run.camera_status = "camera_started"
+        except asyncio.TimeoutError:
+            run.camera_status = "camera_timeout_wearables_started"
+        finally:
+            run.camera_waiting = False
 
     async def _record_phases(self, run, streams):
         run.started = time.monotonic()

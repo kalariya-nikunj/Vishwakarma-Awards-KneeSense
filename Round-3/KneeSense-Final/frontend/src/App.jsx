@@ -41,6 +41,7 @@ import Monitor, { useLive } from './Monitor.jsx';
 import Markers from './Markers.jsx';
 import Review from './Review.jsx';
 import Calibration from './Calibration.jsx';
+import { activeWalkCamera } from './walkRecorder.js';
 import heroImage from './assets/knee.jpg';
 
 const pages = [
@@ -50,7 +51,7 @@ const pages = [
   ['calibration', 'Calibration', 'Hardware calibration', SlidersHorizontal],
   ['capture', 'Guided capture', 'Guided capture', Radio],
   ['monitor', 'Signal monitor', 'Signal monitor', Activity],
-  ['markers', 'Camera markers', 'Camera markers', Camera],
+  ['markers', 'Camera analysis', 'Camera analysis', Camera],
   ['review', 'Quality review', 'Quality review', ClipboardCheck],
   ['reports', 'Reports', 'Session reports', FileChartColumn],
   ['compare', 'Comparisons', 'Compare recordings', GitCompareArrows],
@@ -67,9 +68,9 @@ const help = {
   participants: 'Coded study records, participant context and recording permissions.',
   history: 'Find a recorded trial and reopen its data, quality checks or report.',
   calibration: 'Verify the hardware profile before collecting participant measurements.',
-  capture: 'Prepare both wearable pods and follow the timed acquisition protocol.',
+  capture: 'Choose a camera, wearables, or both for the walking test.',
   monitor: 'Inspect actual pod notifications, raw IMU channels and four insole signals.',
-  markers: 'Link a consented side-view recording and inspect tracked anatomical landmarks.',
+  markers: 'Play the tracked walk, explore joint motion and align the shared taps.',
   review: 'Check measurement eligibility and supply the independent trial references.',
   reports: 'Read or print the operator and participant versions of a recorded session.',
   compare: 'Review changes across visits and descriptive differences between recordings.',
@@ -110,11 +111,11 @@ function Login({ setup, onSuccess }) {
         </div>
         <div className="login-caption">
           <h1>
-            Wearable motion
+            Walking &amp; movement
             <br />
             analysis
           </h1>
-          <p>Acquire paired motion signals and review each participant’s measurements on this laptop.</p>
+          <p>Record a walk, follow the joint motion and review the results on this laptop.</p>
         </div>
       </section>
       <section className="login-form">
@@ -171,11 +172,11 @@ function Overview({ participants, sessions, go, open, activeId }) {
           <span className="hero-pre">
             <Radio size={15} /> Guided acquisition
           </span>
-          <h2>{activeId ? 'Recording in progress' : 'Start a hardware session'}</h2>
+          <h2>{activeId ? 'Recording in progress' : 'Record a walking test'}</h2>
           <p>
             {activeId
               ? 'Return to the active session to see the operator cues, pod streams and insole channels.'
-              : 'Record thigh and shank motion alongside four insole sensors in a guided single-leg session.'}
+              : 'Use a camera, the calibrated wearables, or both. Follow the recording through to its walking report.'}
           </p>
           <button
             className="hero-action"
@@ -245,7 +246,7 @@ function Overview({ participants, sessions, go, open, activeId }) {
               </span>
               <p>
                 <strong>Side-view camera</strong>
-                <small>Independent marker and timing reference</small>
+                <small>Automatic landmarks and independent timing</small>
               </p>
             </div>
             <button className="text-btn" onClick={() => go('calibration')}>
@@ -398,9 +399,15 @@ function Workspace({ initial, onSignOut, refreshAuth }) {
     await refresh();
   };
   const open = (s) => {
-    onSelect(s, ['draft', 'recording', 'connecting'].includes(s.state) ? 'capture' : 'review');
+    onSelect(s, ['draft', 'recording', 'connecting'].includes(s.state) ? 'capture' : s.protocol === 'walk' ? 'reports' : 'review');
   };
   async function signOut() {
+    const camera = activeWalkCamera();
+    if (camera) {
+      go('capture', { session: camera });
+      setError('Finish or save the open camera recording before signing out.');
+      return;
+    }
     setSigning(true);
     try {
       await api('/api/auth/logout', 'POST', {});
@@ -593,7 +600,7 @@ function Workspace({ initial, onSignOut, refreshAuth }) {
                   unavailable
                 ))}
               {page === 'markers' &&
-                (session ? <Markers key={session.id} session={session} onSaved={refresh} /> : unavailable)}
+                (session ? <Markers key={session.id} session={session} onSaved={refresh} go={go} /> : unavailable)}
               {['review', 'reports'].includes(page) &&
                 (session ? (
                   <Review

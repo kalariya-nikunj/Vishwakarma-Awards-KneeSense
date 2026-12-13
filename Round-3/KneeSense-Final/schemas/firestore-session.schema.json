@@ -15,9 +15,9 @@
     "measurements":{"type":"array","items":{"type":"object","additionalProperties":false,
       "required":["key","value","unit","source","n_strides","flags"],
       "properties":{
-        "key":{"enum":["late_stance_min_knee_flexion_deg","stride_knee_rom_deg","walk_speed_m_s","stride_time_s","stance_time_s","swing_time_s","stance_pct","cadence_steps_min","manual_count","reference_deg"]},
+        "key":{"enum":["late_stance_min_knee_flexion_deg","stride_knee_rom_deg","walk_speed_m_s","stride_time_s","stance_time_s","swing_time_s","stance_pct","cadence_steps_min","manual_count","reference_deg","reviewed_knee_min_deg","reviewed_knee_max_deg","camera_cadence_steps_min","camera_step_time_asymmetry_pct","camera_left_elbow_observed_arc_deg","camera_left_hip_observed_arc_deg","camera_left_knee_observed_arc_deg","camera_left_shoulder_observed_arc_deg","camera_left_step_time_s","camera_left_stride_time_s","camera_right_elbow_observed_arc_deg","camera_right_hip_observed_arc_deg","camera_right_knee_observed_arc_deg","camera_right_shoulder_observed_arc_deg","camera_right_step_time_s","camera_right_stride_time_s"]},
         "value":{"type":["number","null"]},"unit":{"type":"string"},"source":{"type":["string","null"]},
-        "n_strides":{"type":"integer","minimum":0},"flags":{"type":"array","items":{"type":"string"}}
+        "n_strides":{"type":"integer","minimum":0},"n_observations":{"type":"integer","minimum":1},"flags":{"type":"array","items":{"type":"string"}}
       }
     }}
   }

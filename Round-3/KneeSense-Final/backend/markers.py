@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 import csv
-from datetime import datetime, timezone
-from fractions import Fraction
 import json
 import math
+from bisect import bisect_left
+from datetime import UTC, datetime
+from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 from statistics import linear_regression, mean, median
 from tempfile import TemporaryDirectory
@@ -16,8 +17,18 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, StrictInt, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+)
 from starlette.concurrency import run_in_threadpool
+
+from .reports import read, write
 
 UPLOAD_LIMIT = 100 * 1024 * 1024
 ANNOTATION_LIMIT = 4 * 1024 * 1024
@@ -62,6 +73,12 @@ class SyncCue(StrictModel):
     frame: StrictInt = Field(ge=0)
     shank_elapsed_s: FiniteFloat = Field(ge=0)
     label: str = Field(default="", max_length=80)
+
+
+class PoseInterval(StrictModel):
+    first_frame: StrictInt = Field(ge=0)
+    last_frame: StrictInt = Field(ge=1)
+    single_walker_confirmed: StrictBool
 
 
 class Annotation(StrictModel):
@@ -224,7 +241,7 @@ def _sync_quality(cues, times, shank_span):
         return result
     camera = [cue["video_time_s"] for cue in cues]
     shank = [cue["shank_elapsed_s"] for cue in cues]
-    if any(b <= a for a, b in zip(shank, shank[1:])):
+    if any(b <= a for a, b in pairwise(shank)):
         return {**result, "status": "failed", "reason": "Shank cue times must increase in camera frame order."}
     if shank_span is None:
         return {**result, "status": "unverified_shank", "reason": "No monotonic shank capture was found in this session."}
@@ -235,7 +252,7 @@ def _sync_quality(cues, times, shank_span):
     fit = linear_regression(camera, shank)
     residuals = [1000 * (y - (fit.slope * x + fit.intercept)) for x, y in zip(camera, shank)]
     max_residual = max(map(abs, residuals))
-    limit = max(20.0, 1500 * median(b - a for a, b in zip(times, times[1:])))
+    limit = max(20.0, 1500 * median(b - a for a, b in pairwise(times)))
     result.update(
         slope=fit.slope, offset_s=fit.intercept, camera_support_s=[camera[0], camera[-1]],
         shank_support_s=[shank[0], shank[-1]], residual_limit_ms=limit, residual_interpretable=len(cues) >= 3,
@@ -258,7 +275,7 @@ def _angle(points, facing, width, height, manual_only=False):
     if any(not p or not p["reviewed"] or (manual_only and p["source"] != "manual") for p in joint):
         return None
     directions = []
-    for a, b in zip(joint, joint[1:]):
+    for a, b in pairwise(joint):
         dx, dy = (b["x"] - a["x"]) * width, (b["y"] - a["y"]) * height
         if math.hypot(dx, dy) < 2:
             return None
@@ -289,23 +306,24 @@ def _annotation_document(annotation, clip, session, shank_span):
         **payload, "session_id": clip["session_id"], "participant_id": session.get("participant_id"),
         "instrumented_leg": session.get("leg"), "provenance": clip["provenance"],
         "schema_version": 1, "version_id": uuid4().hex, "clip_id": clip["id"],
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "sync": _sync_quality(cues, times, shank_span),
     }
 
 
-def _agreement(folder, document, clip):
-    unavailable = {"status": "unavailable"}
-    if document["sync"]["status"] != "passed":
-        return {**unavailable, "reason": "A residual-checked camera-to-shank map is needed."}
+def _wearable_curve(folder, sync, provenance):
+    if sync["status"] != "passed":
+        raise ValueError("Match at least three shared physical cues and pass the camera clock check.")
     try:
         quality = _read_json(folder / "quality.json")
         review = _read_json(folder / "walking_analysis_inputs.json")
         zero = float(review["standing_goniometer_deg"])
         if review.get("goniometer_same_zero_pose") is not True or not -180 <= zero <= 180:
-            return {**unavailable, "reason": "Confirm the session's standing goniometer reference."}
+            raise ValueError("Confirm the session’s same-pose standing goniometer reference.")
         if quality.get("knee_angle_usable") is not True:
-            return {**unavailable, "reason": "The wearable knee angle did not pass its quality gate."}
+            raise ValueError("The wearable knee angle did not pass its quality check.")
+        if provenance == "SIMULATED" or quality.get("simulated") is True:
+            raise ValueError("Simulated data cannot establish measured agreement.")
         start = float(quality["sync"]["aligned_start_since_first_shank_sample_s"])
         sensor_times, sensor_angles = [], []
         with (folder / "knee_angle.csv").open(newline="", encoding="utf-8-sig") as source:
@@ -313,15 +331,39 @@ def _agreement(folder, document, clip):
                 stamp = start + float(row["t_s"])
                 value = zero + float(row["knee_angle_deg"])
                 if not math.isfinite(stamp) or not math.isfinite(value) or (sensor_times and stamp <= sensor_times[-1]):
-                    return {**unavailable, "reason": "The wearable angle timeline has invalid samples."}
+                    raise ValueError("The wearable knee angle timeline has invalid samples.")
                 sensor_times.append(stamp)
                 sensor_angles.append(value)
-    except (OSError, ValueError, TypeError, KeyError, csv.Error):
-        return {**unavailable, "reason": "Matching wearable angles, timing or goniometer reference are unavailable."}
-    if document["provenance"] == "SIMULATED" or quality.get("simulated") is True:
-        return {**unavailable, "reason": "Simulated data cannot establish agreement."}
-    errors = []
+    except (OSError, TypeError, KeyError, csv.Error) as exc:
+        raise ValueError("Matching wearable angles, timing or standing reference are unavailable.") from exc
+    return sensor_times, sensor_angles, review
+
+
+def _wearable_at(target, times, angles):
+    idx = bisect_left(times, target)
+    if idx < len(times) and abs(times[idx] - target) < 1e-7:
+        return angles[idx]
+    if 0 < idx < len(times) and times[idx] - times[idx - 1] <= 0.025:
+        weight = (target - times[idx - 1]) / (times[idx] - times[idx - 1])
+        return (1 - weight) * angles[idx - 1] + weight * angles[idx]
+    return None
+
+
+def _stats(errors, method):
+    return {
+        "status": "available", "method": method, "paired_frame_count": len(errors),
+        "mean_error_deg": mean(errors), "mae_deg": mean(map(abs, errors)),
+        "rmse_deg": math.sqrt(mean(error**2 for error in errors)),
+    }
+
+
+def _agreement(folder, document, clip):
     sync = document["sync"]
+    try:
+        times, angles, _ = _wearable_curve(folder, sync, document["provenance"])
+    except ValueError as exc:
+        return {"status": "unavailable", "reason": str(exc)}
+    errors = []
     for row in document["frames"]:
         stamp = row["video_time_s"]
         if not sync["camera_support_s"][0] <= stamp <= sync["camera_support_s"][1]:
@@ -329,41 +371,137 @@ def _agreement(folder, document, clip):
         angle = _angle(row["points"], document["facing"], clip["width"], clip["height"], manual_only=True)
         if angle is None:
             continue
-        target = sync["slope"] * stamp + sync["offset_s"]
-        index = bisect_left(sensor_times, target)
-        if index < len(sensor_times) and abs(sensor_times[index] - target) < 1e-7:
-            sensor = sensor_angles[index]
-        elif 0 < index < len(sensor_times) and sensor_times[index] - sensor_times[index - 1] <= 0.025:
-            weight = (target - sensor_times[index - 1]) / (sensor_times[index] - sensor_times[index - 1])
-            sensor = (1 - weight) * sensor_angles[index - 1] + weight * sensor_angles[index]
-        else:
-            continue
-        errors.append(sensor - angle)
+        sensor = _wearable_at(sync["slope"] * stamp + sync["offset_s"], times, angles)
+        if sensor is not None:
+            errors.append(sensor - angle)
     if not errors:
-        return {**unavailable, "reason": "No complete manually placed frames overlap wearable angle samples."}
-    return {
-        "status": "available", "method": "wearable minus manually placed signed sagittal angle",
-        "paired_frame_count": len(errors), "mean_error_deg": mean(errors),
-        "mae_deg": mean(map(abs, errors)), "rmse_deg": math.sqrt(mean(error**2 for error in errors)),
-    }
+        return {"status": "unavailable", "reason": "No complete manually placed frames overlap wearable angle samples."}
+    return _stats(errors, "wearable minus manually placed signed sagittal angle")
 
 
-def marker_summary(folder):
+def pose_scope(location):
+    full = read(location / "pose_report.json")
+    if not full:
+        return {}
+    selection = read(location / "pose_interval.json") or {}
+    if selection.get("full_revision") == (location / "pose_report.json").stat().st_mtime_ns:
+        return {"report": selection["report"], "selection": selection["range"],
+                "suggested_interval": full.get("suggested_interval"), "full_ambiguous_frames": full.get("ambiguous_frames", 0)}
+    return {"report": full, "selection": None, "suggested_interval": full.get("suggested_interval"),
+            "full_ambiguous_frames": full.get("ambiguous_frames", 0)}
+
+
+def _pose_comparison(folder, location, clip, sync, version_id):
+    unavailable = {"status": "unavailable", "samples": []}
+    if sync.get("status") != "passed":
+        return {**unavailable, "reason": "Match three or more physical cues before comparing knee curves."}
+    needed = [folder / "KS-SHANK_raw.csv", folder / "quality.json", folder / "walking_analysis_inputs.json",
+              folder / "knee_angle.csv", location / "pose_report.json", location / "pose_tracks.json"]
+    try:
+        stamp = [version_id, *[p.stat().st_mtime_ns for p in needed]]
+    except FileNotFoundError:
+        return {**unavailable, "reason": "Complete camera processing and calibrated wearable walking analysis first."}
+    scope = pose_scope(location)
+    report = scope.get("report") or {}
+    if report.get("status") not in ("partial", "ready") or report.get("ambiguous_frames", 0):
+        return {**unavailable, "reason": "Choose a usable single-walker interval in the camera clip."}
+    interval = scope.get("selection") or {"first_frame": 0, "last_frame": clip["frame_count"] - 1}
+    stamp.extend([interval["first_frame"], interval["last_frame"]])
+    cache = location / "aligned_knee.json"
+    prior = read(cache)
+    if prior and prior.get("revision") == stamp:
+        return prior["comparison"]
+    try:
+        times, angles, review = _wearable_curve(folder, sync, clip["provenance"])
+        left, right = review["walking_interval_s"]
+        if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (left, right)) or left >= right:
+            raise ValueError("Confirm the straight walking interval on the shank clock.")
+    except (KeyError, TypeError, ValueError) as exc:
+        return {**unavailable, "reason": str(exc) if isinstance(exc, ValueError) else "Confirm the straight walking interval."}
+    from .pose_gait import read_track_page
+
+    leg = clip["instrumented_leg"]
+    lo, hi = sync["camera_support_s"]
+    stride = max(1, math.ceil(clip["frame_count"] / 500))
+    samples, errors = [], []
+    gap = True
+    for offset in range(0, clip["frame_count"], 160):
+        for row in read_track_page(location, offset, 160)["frames"]:
+            if not interval["first_frame"] <= row["frame"] <= interval["last_frame"]:
+                continue
+            t = row["time_s"]
+            target = sync["slope"] * t + sync["offset_s"]
+            if not (lo <= t <= hi and left <= target <= right):
+                continue
+            camera = row["sides"][leg]["joints"]["knee"]["angle_deg"]
+            sensor = _wearable_at(target, times, angles)
+            if camera is None or sensor is None:
+                if not gap:
+                    samples.append(None)
+                gap = True
+                continue
+            sensor = abs(sensor)
+            errors.append(sensor - camera)
+            if gap or row["frame"] % stride == 0:
+                samples.append({"video_s": t, "shank_s": target, "camera_deg": camera, "wearable_deg": sensor})
+            gap = False
+    result = ({**_stats(errors, "wearable knee-bend magnitude minus automatic 2D knee bend on the same side"),
+               "samples": samples}
+              if len(errors) >= 3 else {**unavailable, "reason": "Too few usable same-side frames overlap the walking interval."})
+    write(cache, {"revision": stamp, "comparison": result})
+    return result
+
+
+def report_clip(folder):
+    storage = Path(folder) / "camera_markers"
+    selected = read(storage / "selected.json") or {}
+    key = selected.get("clip_id", "")
+    if len(key) == 32 and all(c in "0123456789abcdef" for c in key) and (storage / key / "clip.json").is_file():
+        return storage / key
+    clips = _dated_files(storage, "*/clip.json")
+    return clips[0].parent if clips else None
+
+
+def _latest_review(folder, location, clip):
+    versions = _dated_files(location / "annotations", "*.json")
+    if not versions:
+        return None
+    doc = _read_json(versions[0])
+    doc["sync"] = _sync_quality(doc["cues"], clip["frame_times_s"], _shank_span(folder))
+    return doc
+
+
+def marker_summary(folder, jobs=None):
     folder = Path(folder)
-    clip_files = _dated_files(folder / "camera_markers", "*/clip.json")
-    versions = _dated_files(folder / "camera_markers", "*/annotations/*.json")
+    storage = folder / "camera_markers"
     summary = {
-        "clip_count": len(clip_files), "annotation_version_count": len(versions),
+        "clip_count": len(_dated_files(storage, "*/clip.json")),
+        "annotation_version_count": len(_dated_files(storage, "*/annotations/*.json")),
         "annotated_frame_count": 0, "event_count": 0, "cue_count": 0, "sync_status": "unavailable",
+        "pose_state": "not_started", "pose": None,
     }
-    if versions:
-        doc = _read_json(versions[0])
-        clip = _read_json(versions[0].parents[1] / "clip.json")
-        doc["sync"] = _sync_quality(doc["cues"], clip["frame_times_s"], _shank_span(folder))
+    location = report_clip(folder)
+    if not location:
+        return summary
+    clip = _read_json(location / "clip.json")
+    summary.update(clip_id=clip["id"], clip_duration_s=clip["last_frame_s"], frame_count=clip["frame_count"], provenance=clip["provenance"])
+    if jobs:
+        jobs.schedule(location, clip)
+        state = jobs.status(location)
+    else:
+        state = {"state": "ready"} if (location / "pose_report.json").is_file() else read(location / "pose_error.json", {})
+    scope = pose_scope(location) if state.get("state") == "ready" else {}
+    summary.update(pose_state=state.get("state", "not_started"), pose=scope.get("report"), pose_reason=state.get("reason"),
+                   pose_selection=scope.get("selection"), suggested_interval=scope.get("suggested_interval"))
+    doc = _latest_review(folder, location, clip)
+    if doc:
+        sync = doc["sync"]
+        comparison = _pose_comparison(folder, location, clip, sync, doc["version_id"])
         summary.update(
-            clip_id=doc["clip_id"], annotation_version_id=doc["version_id"],
-            annotated_frame_count=len(doc["frames"]), event_count=len(doc["events"]), cue_count=len(doc["cues"]),
-            sync_status=doc["sync"]["status"], agreement=_agreement(folder, doc, clip),
+            annotation_version_id=doc["version_id"], annotated_frame_count=len(doc["frames"]),
+            event_count=len(doc["events"]), cue_count=len(doc["cues"]),
+            sync_status=sync["status"], sync=sync, agreement=_agreement(folder, doc, clip),
+            pose_agreement={key: val for key, val in comparison.items() if key != "samples"},
         )
     return summary
 
@@ -407,7 +545,7 @@ async def _body(request, limit):
     return data
 
 
-def create_router(resolve_session):
+def create_router(resolve_session, jobs=None, on_clip_saved=None):
     """Mount this router on the authenticated, same-origin FastAPI app."""
     router = APIRouter(prefix="/api/sessions/{session_id}/markers", tags=["camera markers"], default_response_class=PrivateJSONResponse)
 
@@ -433,17 +571,45 @@ def create_router(resolve_session):
             data = _read_json(path)
             data.pop("frame_times_s")
             clips.append(data)
-        return {"clips": clips, "shank_elapsed_max_s": _shank_span(folder)}
+        from .camera_clock import shank_cue_candidates
+        current = report_clip(folder)
+        return {"clips": clips, "report_clip_id": current.name if current else None,
+                "shank_elapsed_max_s": _shank_span(folder), "shank_cue_candidates": shank_cue_candidates(folder)}
 
     @router.post("/clip", status_code=201)
     async def upload_clip(session_id: str, request: Request):
+        import hashlib
+
         session, _, storage = session_storage(session_id)
         if session.get("leg") not in ("left", "right"):
             raise HTTPException(422, "Set this session's instrumented leg before adding video.")
-        if len(_dated_files(storage, "*/clip.json")) >= MAX_CLIPS:
+        key = request.headers.get("x-kneesense-upload-id")
+        try:
+            clip_id = UUID(key).hex if key is not None else uuid4().hex
+        except ValueError as exc:
+            raise HTTPException(422, "The clip upload ID must be a UUID.") from exc
+        destination = storage / clip_id
+        if not destination.exists() and len(_dated_files(storage, "*/clip.json")) >= MAX_CLIPS:
             raise HTTPException(409, "This session already has six clips. Start another session for a new clip.")
         storage.mkdir(mode=0o700, parents=True, exist_ok=True)
-        clip_id = uuid4().hex
+        digest = hashlib.sha256() if key is not None else None
+
+        def existing_upload():
+            if not (destination / "clip.json").is_file():
+                return None
+            receipt = destination / "upload.sha256"
+            if not digest or not receipt.is_file() or receipt.read_text(encoding="ascii") != digest.hexdigest():
+                raise HTTPException(409, "This upload ID already belongs to different video data.")
+            # Replays can recover a failed response. Respect the current report clip,
+            # which may have changed in the time since the original upload.
+            session_storage(session_id)
+            clip = _read_json(destination / "clip.json")
+            if on_clip_saved:
+                on_clip_saved(session_id)
+            if jobs:
+                jobs.schedule(destination, clip)
+            return clip
+
         with TemporaryDirectory(prefix=".upload-", dir=storage) as temporary:
             staging = Path(temporary)
             received = 0
@@ -453,6 +619,10 @@ def create_router(resolve_session):
                     if received > UPLOAD_LIMIT:
                         raise HTTPException(413, "Videos must be at most 100 MiB.")
                     output.write(chunk)
+                    if digest:
+                        digest.update(chunk)
+            if prior := existing_upload():
+                return prior
             try:
                 clip = await run_in_threadpool(_prepare_clip, staging)
             except ValueError as exc:
@@ -465,20 +635,159 @@ def create_router(resolve_session):
             )
             clip.update(
                 id=clip_id, session_id=session_id, instrumented_leg=session.get("leg"), provenance=provenance,
-                created_at=datetime.now(timezone.utc).isoformat(),
+                created_at=datetime.now(UTC).isoformat(),
             )
+            from .camera_clock import recording_window
+            window = recording_window(request.headers, clip)
+            if window:
+                clip["recording_window"] = window
             _write_json(staging / "clip.json", clip)
+            if digest:
+                (staging / "upload.sha256").write_text(digest.hexdigest(), encoding="ascii")
             # Recheck consent before exposing the processed clip if consent changed during conversion.
             session_storage(session_id)
+            if prior := existing_upload():
+                return prior
             if len(_dated_files(storage, "*/clip.json")) >= MAX_CLIPS:
                 raise HTTPException(409, "This session already has six clips. Start another session for a new clip.")
-            staging.rename(storage / clip_id)
+            try:
+                staging.rename(destination)
+            except OSError:
+                if prior := existing_upload():
+                    return prior
+                raise
+            write(storage / "selected.json", {"clip_id": clip_id})
+        if on_clip_saved:
+            on_clip_saved(session_id)
+        if jobs:
+            jobs.schedule(storage / clip_id, clip)
         return clip
 
     @router.get("/clip/{clip_id}")
     def describe_clip(session_id: str, clip_id: UUID):
         _, _, _, clip = clip_location(session_id, clip_id)
         return clip
+
+    @router.post("/clip/{clip_id}/select")
+    def select_clip(session_id: str, clip_id: UUID):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        write(path.parent / "selected.json", {"clip_id": clip["id"]})
+        if jobs:
+            jobs.schedule(path, clip)
+        if on_clip_saved:
+            on_clip_saved(session_id)
+        return {"clip_id": clip["id"]}
+
+    @router.get("/clip/{clip_id}/pose")
+    def get_pose(session_id: str, clip_id: UUID):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        if jobs is None:
+            raise HTTPException(503, "Pose processing is unavailable.")
+        jobs.schedule(path, clip)
+        return {**jobs.status(path), **pose_scope(path)}
+
+    @router.post("/clip/{clip_id}/pose/interval")
+    def select_interval(session_id: str, clip_id: UUID, choice: PoseInterval):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        if not (path / "pose_report.json").is_file():
+            raise HTTPException(409, "Finish automatic tracking before choosing an interval.")
+        if not choice.single_walker_confirmed:
+            raise ValueError("Review the interval and confirm that it shows the same walker.")
+        if not 0 <= choice.first_frame < choice.last_frame < clip["frame_count"]:
+            raise ValueError("Choose the first and last frame of a continuous single-walker interval.")
+        from .pose_gait import summarize_interval
+        result = summarize_interval(path, clip, choice.first_frame, choice.last_frame)
+        write(path / "pose_interval.json", {"full_revision": (path / "pose_report.json").stat().st_mtime_ns,
+              "range": choice.model_dump(), "report": result})
+        if on_clip_saved:
+            on_clip_saved(session_id)
+        return {"state": "ready", **pose_scope(path)}
+
+    @router.delete("/clip/{clip_id}/pose/interval")
+    def clear_interval(session_id: str, clip_id: UUID):
+        _, _, path, _ = clip_location(session_id, clip_id)
+        (path / "pose_interval.json").unlink(missing_ok=True)
+        if on_clip_saved:
+            on_clip_saved(session_id)
+        return {"state": "ready", **pose_scope(path)}
+
+    @router.post("/clip/{clip_id}/pose")
+    def retry_pose(session_id: str, clip_id: UUID):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        if jobs is None:
+            raise HTTPException(503, "Pose processing is unavailable.")
+        jobs.schedule(path, clip, retry=True)
+        return jobs.status(path)
+
+    @router.get("/clip/{clip_id}/pose/frames")
+    def pose_frames(session_id: str, clip_id: UUID, start: int = 0, limit: int = 120):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        if not 0 <= start < clip["frame_count"] or not 1 <= limit <= 240:
+            raise HTTPException(422, "Use a valid starting frame and a page size from 1 to 240.")
+        if not (path / "pose_report.json").is_file():
+            raise HTTPException(409, "Camera tracking is still pending.")
+        from .pose_gait import read_track_page
+        return read_track_page(path, start, limit)
+
+    @router.get("/clip/{clip_id}/pose/curve")
+    def pose_curve(session_id: str, clip_id: UUID, name: str = "knee", quantity: str = "angle_deg"):
+        _, _, path, clip = clip_location(session_id, clip_id)
+        if not (path / "pose_report.json").is_file():
+            raise HTTPException(409, "Camera tracking is still pending.")
+        from .pose_gait import JOINTS, SEGMENTS, read_track_page
+        if name in JOINTS and quantity in ("angle_deg", "velocity_deg_s", "acceleration_deg_s2"):
+            group = "joints"
+        elif name in SEGMENTS and quantity in ("horizontal_deg", "vertical_deg"):
+            group = "segments"
+        else:
+            raise HTTPException(422, "Select a supported camera measure and joint or segment.")
+        # Reduce only for plotting. Keep each continuity break, including short occlusions.
+        samples = []
+        scope = pose_scope(path)
+        if scope["report"].get("ambiguous_frames", 0):
+            return {"samples": []}
+        selection = scope.get("selection") or {"first_frame": 0, "last_frame": clip["frame_count"] - 1}
+        stride = max(1, math.ceil((selection["last_frame"] - selection["first_frame"] + 1) / 450))
+        visibility = None
+        for start in range(0, clip["frame_count"], 240):
+            for row in read_track_page(path, start, 240)["frames"]:
+                if not selection["first_frame"] <= row["frame"] <= selection["last_frame"]:
+                    continue
+                vals = [row["sides"][side][group][name][quantity] for side in ("left", "right")]
+                new = tuple(v is not None for v in vals)
+                sample = [row["time_s"], *vals]
+                if new != visibility or row["frame"] % stride == 0 or row["frame"] == selection["last_frame"]:
+                    samples.append(sample)
+                visibility = new
+        return {"samples": samples}
+
+    @router.get("/clip/{clip_id}/comparison")
+    def comparison(session_id: str, clip_id: UUID):
+        _, folder, path, clip = clip_location(session_id, clip_id)
+        doc = _latest_review(folder, path, clip)
+        if not doc:
+            return {"status": "unavailable", "samples": [], "reason": "Match the shared taps in Camera & wearable sync."}
+        return _pose_comparison(folder, path, clip, doc["sync"], doc["version_id"])
+
+    @router.post("/live-pose")
+    async def live_pose(session_id: str, request: Request):
+        session_storage(session_id)
+        if not jobs:
+            raise HTTPException(503, "Live landmarks are unavailable.")
+        data = bytes(await _body(request, 300 * 1024))
+        from io import BytesIO
+
+        from PIL import Image, UnidentifiedImageError
+        try:
+            with Image.open(BytesIO(data)) as frame:
+                if frame.format != "JPEG" or max(frame.size) > 960 or min(frame.size) > 720:
+                    raise ValueError("Use a JPEG preview up to 960 × 720 pixels.")
+        except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError) as exc:
+            raise HTTPException(422, "Use a JPEG preview up to 960 × 720 pixels.") from exc
+        try:
+            return await run_in_threadpool(jobs.live, data)
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise HTTPException(503, "The live landmark detector is unavailable. The camera can still record.") from exc
 
     @router.get("/clip/{clip_id}/video")
     def video(session_id: str, clip_id: UUID):

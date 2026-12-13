@@ -9,7 +9,6 @@ import {
   Footprints,
   Printer,
   Repeat2,
-  Sparkles,
   Video,
 } from "lucide-react";
 import {
@@ -23,6 +22,7 @@ import {
   protocolName,
   showNum,
 } from "./shared";
+import { AIReport, CameraCourse, CameraReport } from "./CameraReport";
 import "./review.css";
 
 const sourceName = {
@@ -35,7 +35,8 @@ const sourceName = {
 };
 const notes = {
   Complete: "The session met its recording checks.",
-  Repeat: "Review the checks below and repeat the affected action.",
+  Repeat:
+    "Usable results appear below. The quality checks explain which part needs another look.",
   Withheld: "Some measurements need additional usable evidence.",
   Pending: "This session is awaiting recording or review.",
 };
@@ -256,6 +257,9 @@ function Measurements({ items }) {
             <small>{m.value != null ? m.unit : ""}</small>
           </div>
           <p>{m.value == null ? m.reason : m.meaning}</p>
+          {m.value != null && m.source && (
+            <small>{sourceName[m.source] || m.source}</small>
+          )}
         </div>
       ))}
     </div>
@@ -265,7 +269,19 @@ function printSheet(id, title) {
   const origin = document.getElementById(id);
   const w = window.open("", "_blank", "width=900,height=740");
   if (!w) {
-    window.print();
+    const closed = [
+      ...origin.querySelectorAll("details[data-print-open]:not([open])"),
+    ];
+    closed.forEach((item) => {
+      item.open = true;
+    });
+    try {
+      window.print();
+    } finally {
+      closed.forEach((item) => {
+        item.open = false;
+      });
+    }
     return;
   }
   const doc = w.document;
@@ -275,6 +291,9 @@ function printSheet(id, title) {
     "@page{size:A4;margin:17mm}*{box-sizing:border-box}body{color:#142e3c;font:13px/1.5 system-ui, sans-serif}h1,h2,h3{color:#125a61;page-break-after:avoid}.print-head{border-bottom:2px solid #137a74;padding-bottom:9px}.rv-measures{display:flex;gap:12px}.rv-metric{flex:1;border:1px solid #bdcccf;padding:12px}.rv-metric b{font-size:22px}table{width:100%;border-collapse:collapse}td,th{text-align:left;vertical-align:top;border-bottom:1px solid #dce3e4;padding:7px}p{margin:.5em 0}.badge{font-weight:700}img{max-width:100%;max-height:110mm}.no-print,button{display:none}";
   doc.head.appendChild(css);
   const clone = origin.cloneNode(true);
+  clone.querySelectorAll("details[data-print-open]").forEach((item) => {
+    item.open = true;
+  });
   doc.body.appendChild(clone);
   const pics = [...clone.querySelectorAll("img")];
   Promise.all(pics.map((p) => p.decode?.().catch(() => {}))).then(() => {
@@ -312,6 +331,28 @@ export default function Review({ session, view, onSaved, onSelect }) {
       keep = false;
     };
   }, [session?.id, session?.state, view]);
+  const analysisState = r?.camera?.state;
+  useEffect(() => {
+    if (!session || !["queued", "processing"].includes(analysisState)) return;
+    let live = true,
+      timer;
+    async function poll() {
+      try {
+        const next = await api(sidPath(session.id, "report"));
+        if (!live) return;
+        setReport(next);
+        if (["queued", "processing"].includes(next.camera?.state))
+          timer = setTimeout(poll, 2000);
+      } catch (e) {
+        if (live) setErr(e.message);
+      }
+    }
+    timer = setTimeout(poll, 1500);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [session?.id, analysisState]);
   if (!session)
     return (
       <Empty
@@ -330,7 +371,12 @@ export default function Review({ session, view, onSaved, onSelect }) {
   const patientMode = view === "reports" && tab === "patient",
     bench = ["bench", "sync", "rig"].includes(session.protocol);
   const finished = ["complete", "stopped", "failed"].includes(r.session.state);
-  const core = r.measures.filter((m) => m.core),
+  const cameraOnly = r.report_mode === "camera";
+  const showCamera =
+    !bench && (cameraOnly || r.report_mode === "combined" || r.camera?.clip_id);
+  const core = r.measures.filter(
+      (m) => m.core && (!cameraOnly || m.value != null),
+    ),
     support = r.measures.filter((m) => !m.core);
   async function act(k, fn) {
     setErr("");
@@ -355,6 +401,7 @@ export default function Review({ session, view, onSaved, onSelect }) {
         visit_date: session.visit_date,
         trial: session.trial,
         duration_s: session.duration_s,
+        capture_mode: r.report_mode || "wearables",
       });
       await onSaved?.();
       onSelect?.(s, "capture");
@@ -422,6 +469,13 @@ export default function Review({ session, view, onSaved, onSelect }) {
           </p>
         </section>
         {core.length > 0 && <Measurements items={core} />}
+        {showCamera && (
+          <CameraReport
+            result={r}
+            operator={!patientMode}
+            onOpen={onSelect && (() => onSelect(session, "markers"))}
+          />
+        )}
         {patientMode ? (
           <Section
             title={
@@ -525,31 +579,38 @@ export default function Review({ session, view, onSaved, onSelect }) {
                   />
                 </Section>
               ))}
-            {r.marker_summary?.clip_count > 0 && (
-              <Section title="Camera reference" icon={Video}>
+            {r.marker_summary?.annotation_version_count > 0 && (
+              <Section title="Reviewed camera annotations" icon={Video}>
                 <p>
                   {r.marker_summary.clip_count} clip(s) ·{" "}
                   {r.marker_summary.annotated_frame_count} marked frames ·{" "}
                   {r.marker_summary.cue_count} matched cues ·{" "}
                   {r.marker_summary.sync_status}
                 </p>
-                <p>
-                  {r.marker_summary.agreement?.status === "available"
-                    ? "Mean absolute camera–wearable difference " +
-                      showNum(r.marker_summary.agreement.mae_deg, 2) +
-                      "° across " +
-                      r.marker_summary.agreement.paired_frame_count +
-                      " reviewed frames."
-                    : r.marker_summary.agreement?.reason}
-                </p>
               </Section>
             )}
           </>
         )}
+        {view === "reports" && !bench && r.provenance === "RECORDED" && (
+          <AIReport
+            key={session.id}
+            result={r}
+            enabled={settings.ai_enabled}
+            refresh={reload}
+          />
+        )}
       </div>
-      {view === "review" && finished && session.protocol === "walk" && (
-        <WalkInputs key={session.id} session={session} refresh={reload} />
-      )}
+      {session.protocol === "walk" &&
+        r.camera?.clip_id &&
+        (view === "review" || (view === "reports" && !patientMode)) && (
+          <CameraCourse key={r.camera.clip_id} result={r} refresh={reload} />
+        )}
+      {view === "review" &&
+        finished &&
+        !cameraOnly &&
+        session.protocol === "walk" && (
+          <WalkInputs key={session.id} session={session} refresh={reload} />
+        )}
       {view === "review" &&
         finished &&
         ["chair", "flexion"].includes(session.protocol) && (
@@ -574,7 +635,7 @@ export default function Review({ session, view, onSaved, onSelect }) {
             <Repeat2 size={15} /> Repeat test
           </Action>
         )}
-        {finished && !patientMode && (
+        {(finished || r.camera?.state === "ready") && !patientMode && (
           <a className="btn secondary" href={sidPath(session.id, "export")}>
             <Download size={15} /> Export session ZIP
           </a>
@@ -594,16 +655,6 @@ export default function Review({ session, view, onSaved, onSelect }) {
               <CloudUpload size={15} /> Sync coded summary
             </Action>
           )}
-        {finished && patientMode && settings.ai_enabled && !bench && (
-          <Action
-            busy={busy === "ai"}
-            onClick={() =>
-              act("ai", () => api(sidPath(session.id, "ai"), "POST", {}))
-            }
-          >
-            <Sparkles size={15} /> Generate reading guide
-          </Action>
-        )}
         {view === "review" && onSelect && (
           <Action tier="primary" onClick={() => onSelect(session, "reports")}>
             View report <ChevronRight size={16} />
