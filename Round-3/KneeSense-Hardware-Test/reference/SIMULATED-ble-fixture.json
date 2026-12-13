@@ -1,0 +1,212 @@
+{
+  "source": "SIMULATED",
+  "description": "Firmware v1.2 emitted these packet-v1 bytes in a host test with simulated IMU and ADC input. Each packet is one GATT notification. Start a fresh decoder session. All expected values are raw counts or device microseconds.",
+  "service_uuid": "831692ae-13d6-4d1d-b4a0-5f63f3dc99c1",
+  "notify_uuid": "9c0c8873-4ac1-447e-930a-798d99c4b733",
+  "packets": [
+    {
+      "advertised_name": "KS-THIGH",
+      "notification_hex": "010108000000000060ea000070173df9b03618fcd00716f47011010071173ef9b13619fcd10717f48038010072173ff9b2361afcd20718f4905f0100731740f9b3361bfcd30719f4a0860100741741f9b4361cfcd4071af4b0ad0100751742f9b5361dfcd5071bf4c0d40100761743f9b6361efcd6071cf4d0fb0100771744f9b7361ffcd7071df4",
+      "expected_decoded_samples": [
+        {
+          "seq": 0,
+          "t_dev_us": 60000,
+          "ax": 6000,
+          "ay": -1731,
+          "az": 14000,
+          "gx": -1000,
+          "gy": 2000,
+          "gz": -3050
+        },
+        {
+          "seq": 1,
+          "t_dev_us": 70000,
+          "ax": 6001,
+          "ay": -1730,
+          "az": 14001,
+          "gx": -999,
+          "gy": 2001,
+          "gz": -3049
+        },
+        {
+          "seq": 2,
+          "t_dev_us": 80000,
+          "ax": 6002,
+          "ay": -1729,
+          "az": 14002,
+          "gx": -998,
+          "gy": 2002,
+          "gz": -3048
+        },
+        {
+          "seq": 3,
+          "t_dev_us": 90000,
+          "ax": 6003,
+          "ay": -1728,
+          "az": 14003,
+          "gx": -997,
+          "gy": 2003,
+          "gz": -3047
+        },
+        {
+          "seq": 4,
+          "t_dev_us": 100000,
+          "ax": 6004,
+          "ay": -1727,
+          "az": 14004,
+          "gx": -996,
+          "gy": 2004,
+          "gz": -3046
+        },
+        {
+          "seq": 5,
+          "t_dev_us": 110000,
+          "ax": 6005,
+          "ay": -1726,
+          "az": 14005,
+          "gx": -995,
+          "gy": 2005,
+          "gz": -3045
+        },
+        {
+          "seq": 6,
+          "t_dev_us": 120000,
+          "ax": 6006,
+          "ay": -1725,
+          "az": 14006,
+          "gx": -994,
+          "gy": 2006,
+          "gz": -3044
+        },
+        {
+          "seq": 7,
+          "t_dev_us": 130000,
+          "ax": 6007,
+          "ay": -1724,
+          "az": 14007,
+          "gx": -993,
+          "gy": 2007,
+          "gz": -3043
+        }
+      ]
+    },
+    {
+      "advertised_name": "KS-SHANK",
+      "notification_hex": "010208010000000030c8070070173df9b03618fcd00716f465001e020808900f40ef070071173ef9b13619fcd10717f466001f020908910f5016080072173ff9b2361afcd20718f4670020020a08920f603d0800731740f9b3361bfcd30719f4680021020b08930f70640800741741f9b4361cfcd4071af4690022020c08940f808b0800751742f9b5361dfcd5071bf46a0023020d08950f90b20800761743f9b6361efcd6071cf46b0024020e08960fa0d90800771744f9b7361ffcd7071df46c0025020f08970f",
+      "expected_decoded_samples": [
+        {
+          "seq": 0,
+          "t_dev_us": 510000,
+          "ax": 6000,
+          "ay": -1731,
+          "az": 14000,
+          "gx": -1000,
+          "gy": 2000,
+          "gz": -3050,
+          "fsr_heel": 101,
+          "fsr_mt1": 542,
+          "fsr_mt5": 2056,
+          "fsr_toe": 3984
+        },
+        {
+          "seq": 1,
+          "t_dev_us": 520000,
+          "ax": 6001,
+          "ay": -1730,
+          "az": 14001,
+          "gx": -999,
+          "gy": 2001,
+          "gz": -3049,
+          "fsr_heel": 102,
+          "fsr_mt1": 543,
+          "fsr_mt5": 2057,
+          "fsr_toe": 3985
+        },
+        {
+          "seq": 2,
+          "t_dev_us": 530000,
+          "ax": 6002,
+          "ay": -1729,
+          "az": 14002,
+          "gx": -998,
+          "gy": 2002,
+          "gz": -3048,
+          "fsr_heel": 103,
+          "fsr_mt1": 544,
+          "fsr_mt5": 2058,
+          "fsr_toe": 3986
+        },
+        {
+          "seq": 3,
+          "t_dev_us": 540000,
+          "ax": 6003,
+          "ay": -1728,
+          "az": 14003,
+          "gx": -997,
+          "gy": 2003,
+          "gz": -3047,
+          "fsr_heel": 104,
+          "fsr_mt1": 545,
+          "fsr_mt5": 2059,
+          "fsr_toe": 3987
+        },
+        {
+          "seq": 4,
+          "t_dev_us": 550000,
+          "ax": 6004,
+          "ay": -1727,
+          "az": 14004,
+          "gx": -996,
+          "gy": 2004,
+          "gz": -3046,
+          "fsr_heel": 105,
+          "fsr_mt1": 546,
+          "fsr_mt5": 2060,
+          "fsr_toe": 3988
+        },
+        {
+          "seq": 5,
+          "t_dev_us": 560000,
+          "ax": 6005,
+          "ay": -1726,
+          "az": 14005,
+          "gx": -995,
+          "gy": 2005,
+          "gz": -3045,
+          "fsr_heel": 106,
+          "fsr_mt1": 547,
+          "fsr_mt5": 2061,
+          "fsr_toe": 3989
+        },
+        {
+          "seq": 6,
+          "t_dev_us": 570000,
+          "ax": 6006,
+          "ay": -1725,
+          "az": 14006,
+          "gx": -994,
+          "gy": 2006,
+          "gz": -3044,
+          "fsr_heel": 107,
+          "fsr_mt1": 548,
+          "fsr_mt5": 2062,
+          "fsr_toe": 3990
+        },
+        {
+          "seq": 7,
+          "t_dev_us": 580000,
+          "ax": 6007,
+          "ay": -1724,
+          "az": 14007,
+          "gx": -993,
+          "gy": 2007,
+          "gz": -3043,
+          "fsr_heel": 108,
+          "fsr_mt1": 549,
+          "fsr_mt5": 2063,
+          "fsr_toe": 3991
+        }
+      ]
+    }
+  ]
+}

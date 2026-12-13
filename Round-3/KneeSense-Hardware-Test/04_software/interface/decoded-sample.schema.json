@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KneeSense v1 decoded pod sample",
+  "description": "One object returned by the v1 BLE adapter or parsed from one USB JSON line. Each connection supplies its pod name separately. Select the corresponding pod definition to validate against a known connection. Host receipt time is added later by the logger.",
+  "oneOf": [{"$ref": "#/$defs/thigh"}, {"$ref": "#/$defs/shank"}],
+  "$defs": {
+    "motionCount": {"type": "integer", "minimum": -32768, "maximum": 32767},
+    "adcCount": {"type": "integer", "minimum": 0, "maximum": 4095},
+    "common": {
+      "type": "object",
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0, "description": "Sample counter reconstructed from seq0 and the sample index."},
+        "t_dev_us": {"type": "integer", "minimum": 0, "description": "Microseconds at sampling, unwrapped for this pod."},
+        "ax": {"$ref": "#/$defs/motionCount"}, "ay": {"$ref": "#/$defs/motionCount"}, "az": {"$ref": "#/$defs/motionCount"},
+        "gx": {"$ref": "#/$defs/motionCount"}, "gy": {"$ref": "#/$defs/motionCount"}, "gz": {"$ref": "#/$defs/motionCount"}
+      },
+      "required": ["seq", "t_dev_us", "ax", "ay", "az", "gx", "gy", "gz"]
+    },
+    "thigh": {
+      "title": "KS-THIGH",
+      "$ref": "#/$defs/common",
+      "unevaluatedProperties": false
+    },
+    "shank": {
+      "title": "KS-SHANK",
+      "$ref": "#/$defs/common",
+      "properties": {
+        "fsr_heel": {"$ref": "#/$defs/adcCount", "description": "Heel, A0."},
+        "fsr_mt1": {"$ref": "#/$defs/adcCount", "description": "First metatarsal head, A1."},
+        "fsr_mt5": {"$ref": "#/$defs/adcCount", "description": "Fifth metatarsal head, A2."},
+        "fsr_toe": {"$ref": "#/$defs/adcCount", "description": "Big toe, A3."}
+      },
+      "required": ["fsr_heel", "fsr_mt1", "fsr_mt5", "fsr_toe"],
+      "unevaluatedProperties": false
+    }
+  },
+  "examples": [
+    {"seq": 42, "t_dev_us": 420000, "ax": 42, "ay": -42, "az": 1000, "gx": 42, "gy": -42, "gz": 0},
+    {"seq": 42, "t_dev_us": 880000, "ax": 42, "ay": -42, "az": 1000, "gx": 42, "gy": -42, "gz": 0, "fsr_heel": 42, "fsr_mt1": 1066, "fsr_mt5": 2090, "fsr_toe": 3114}
+  ],
+  "$comment": "Both examples use SIMULATED firmware TEST_PATTERN values. The two sample clocks have independent origins."
+}

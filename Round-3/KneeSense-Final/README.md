@@ -82,6 +82,8 @@ Enter the key at the hidden terminal prompt and refresh Reports. The launcher pa
 
 Both modules use the original XIAO nRF52840 Sense v1.2 firmware for S140 7.3.0. Calibration, clock fitting and marker analysis run on the laptop. A working v1.2 unit can go directly to Calibration. The two role-specific UF2 files and instructions are in [firmware](firmware/README.md).
 
+To check the four insole pads in a terminal or test the two clocks on a rigid mount, use the [standalone hardware test ZIP](https://raw.githubusercontent.com/kalariya-nikunj/Vishwakarma-Awards-KneeSense/main/Round-3/KneeSense-Hardware-Test.zip). Its guide includes the shank pinout, the one-second Python monitor and both firmware images.
+
 This command imports an existing T29 physical bench or synchronization session on another laptop.
 
 ```bash
