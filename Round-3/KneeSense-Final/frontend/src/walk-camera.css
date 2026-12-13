@@ -1,0 +1,37 @@
+.walk-modes {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.walk-modes legend { font-weight: 650; margin-bottom: 8px; }
+.walk-modes .walk-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 9px;
+}
+.walk-options label {
+  display: flex; align-items: flex-start; gap: 8px; padding: 12px;
+  border: 1px solid var(--line, #d4e1e0); border-radius: 9px; cursor: pointer;
+}
+.walk-options label:has(input:checked) { border-color: #267469; background: #edf6f2; }
+.walk-options label:has(input:disabled) { opacity: .58; cursor: default; }
+.walk-options input { accent-color: #176d5f; }
+.walk-options small, .walk-modes > p { display: block; color: var(--muted, #516374); margin-top: 4px; }
+.walk-camera-controls { display: grid; gap: 12px; }
+.walk-camera-controls .segmented, .walk-camera-controls .actions { justify-self: start; }
+.walk-camera-controls p, .walk-camera-controls .actions { margin: 0; }
+.walk-file { display: none; }
+.walk-preview { max-width: 640px; width: 100%; min-width: 0; }
+.walk-preview-image { position: relative; background: #152423; overflow: hidden; border-radius: 8px; }
+.walk-preview-image > video { width: 100%; height: auto; display: block; }
+.walk-preview-image > canvas, .walk-preview-image > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.walk-preview > span { display: block; margin-top: 6px; }
+.walk-time { font-variant-numeric: tabular-nums; font-weight: 650; }
+.walk-time i { width: 8px; height: 8px; display: inline-block; background: #ad353c; border-radius: 50%; margin-right: 4px; }
+.walk-report-actions, .walk-cue-picker { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: #eff6f3; }
+.walk-cue-picker select { width: 100%; }
+.walk-report-actions .actions { flex-wrap: wrap; }
+.walk-signal-drawer { min-width: 0; }
+.walk-signal-drawer summary { font-weight: 650; cursor: pointer; padding: 12px; border: 1px solid var(--line, #d4e1e0); border-radius: 8px; }
+.walk-signal-drawer[open] > * + * { margin-top: 10px; }

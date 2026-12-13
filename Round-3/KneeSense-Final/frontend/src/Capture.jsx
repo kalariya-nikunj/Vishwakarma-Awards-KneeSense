@@ -26,7 +26,9 @@ import {
   roles,
   sidPath,
 } from './shared.jsx';
-import { Cue } from './Monitor.jsx';
+import Monitor, { Cue } from './Monitor.jsx';
+import { WalkCamera } from './WalkCamera.jsx';
+import { useWalkRecorder } from './walkRecorder.js';
 
 const participantModes = ['walk', 'chair', 'flexion'];
 function CalibrationLink({ profile, go }) {
@@ -74,8 +76,13 @@ function usePreflight() {
   }, []);
   return result;
 }
+const walkModes = [
+  ['combined', 'Wearables + camera', 'Record the same walk from both sources.'],
+  ['camera', 'Camera only', 'Get a walking report from a side-view video.'],
+  ['wearables', 'Wearables only', 'Use the thigh pod and the shank with insole.'],
+];
 export function NewSession({ protocols, participants, defaults = {}, onCreate, go, activeId }) {
-  const initial = defaults.protocol || (defaults.participant ? 'walk' : 'bench');
+  const initial = defaults.protocol || 'walk';
   const [form, setForm] = useState({
     participant_id: defaults.participant || '',
     protocol: initial,
@@ -83,12 +90,17 @@ export function NewSession({ protocols, participants, defaults = {}, onCreate, g
     trial: defaults.trial || 1,
     visit_id: defaults.visit_id || 'V01',
     visit_date: defaults.visit_date || localDate(),
+    capture_mode: defaults.capture_mode || '',
   });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const check = usePreflight();
   const set = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
   const needsPerson = participantModes.includes(form.protocol);
+  const person = participants.find((p) => p.id === form.participant_id);
+  const cameraAllowed = person?.consent_video === true;
+  const mode = form.protocol === 'walk' && (!person || cameraAllowed)
+    ? form.capture_mode || (cameraAllowed ? 'combined' : 'wearables') : 'wearables';
   const protocol = protocols.find((p) => p.id === form.protocol);
   async function save(e) {
     e.preventDefault();
@@ -97,6 +109,7 @@ export function NewSession({ protocols, participants, defaults = {}, onCreate, g
     try {
       const data = {
         ...form,
+        capture_mode: mode,
         leg: needsPerson ? form.leg : null,
         participant_id: needsPerson ? form.participant_id : null,
         trial: Number(form.trial),
@@ -111,12 +124,11 @@ export function NewSession({ protocols, participants, defaults = {}, onCreate, g
   }
   return (
     <>
-      <CalibrationLink profile={check.data?.active} go={go} />
       <form className="panel" onSubmit={save}>
         <div className="panel-head">
           <div>
             <h2>Prepare a recording</h2>
-            <p>Choose the protocol and link the visit. Bluetooth starts in the next step.</p>
+            <p>Choose the test, participant and recording source.</p>
           </div>
           <span className="header-icon">
             <ClipboardList size={20} />
@@ -147,7 +159,9 @@ export function NewSession({ protocols, participants, defaults = {}, onCreate, g
               })}
             </div>
           </fieldset>
-          {protocol && <p className="protocol-note">{groups[protocol.id]?.note || protocol.description}</p>}
+          {protocol && <p className="protocol-note">{protocol.id === 'walk'
+            ? 'Mark a straight 10 m course. Have an observer time the two torso crossings for walking speed.'
+            : groups[protocol.id]?.note || protocol.description}</p>}
           <div className="form-grid">
             {needsPerson && (
               <label className="field">
@@ -211,12 +225,25 @@ export function NewSession({ protocols, participants, defaults = {}, onCreate, g
               />
             </label>
           </div>
+          {form.protocol === 'walk' && <fieldset className="walk-modes">
+            <legend>How will you record this walk?</legend>
+            <div className="walk-options">
+              {walkModes.map(([key, label, description]) => <label key={key}>
+                <input name="capture-mode" type="radio" checked={mode === key}
+                  disabled={Boolean(person && !cameraAllowed && key !== 'wearables')}
+                  onChange={() => set('capture_mode', key)} />
+                <span><strong>{label}</strong><small>{description}</small></span>
+              </label>)}
+            </div>
+            {person && !cameraAllowed && <p>The participant record has no video consent.</p>}
+          </fieldset>}
           {needsPerson && !participants.some((p) => p.consent) && (
             <div className="notice">
               <span>A consented participant is required for this protocol.</span>
               <Action onClick={() => go('participants', { add: 1 })}>Register participant</Action>
             </div>
           )}
+          {mode !== 'camera' && needsPerson && <CalibrationLink profile={check.data?.active} go={go} />}
           {activeId && (
             <div className="notice">
               <span>A session is already using the receiver.</span>
@@ -281,12 +308,17 @@ function DeviceSelect({ devices, addresses, setAddresses, profiled, scanDone }) 
   );
 }
 export function Capture({ session, live, liveError, go, activeId, onRefresh }) {
+  const [recorder, camera] = useWalkRecorder(session.id);
+  const mode = session.capture_mode || 'wearables';
+  const cameraOnly = mode === 'camera';
+  const withCamera = session.protocol === 'walk' && ['camera', 'combined'].includes(mode);
+  const [external, setExternal] = useState(false);
   const [devices, setDevices] = useState([]),
     [addresses, setAddresses] = useState({}),
     [scanned, setScanned] = useState(false);
   const [busy, setBusy] = useState(''),
     [error, setError] = useState(''),
-    [ref, setRef] = useState(''),
+    [ref, setRef] = useState('relative'),
     [angle, setAngle] = useState(''),
     [confirmed, setConfirmed] = useState(false),
     [stopping, setStopping] = useState(false);
@@ -336,16 +368,21 @@ export function Capture({ session, live, liveError, go, activeId, onRefresh }) {
     setError('');
     setBusy('start');
     const payload = { addresses: Object.fromEntries(Object.entries(addresses).filter(([, v]) => v)) };
+    const useBrowserCamera = mode === 'combined' && !external;
+    if (useBrowserCamera) payload.camera_handshake = true;
     if (withReference && ref === 'relative') payload.relative_only = true;
     if (withReference && ref === 'anatomical') {
       payload.standing_goniometer_deg = Number(angle);
       payload.goniometer_same_zero_pose = confirmed;
     }
     try {
+      if (useBrowserCamera) recorder.arm();
       const data = await api(sidPath(session.id, 'start'), 'POST', payload);
+      if (useBrowserCamera) recorder.watchWearables(session);
       setTransition(data?.state || 'connecting');
       await onRefresh();
     } catch (err) {
+      if (useBrowserCamera) recorder.releaseArm('The pods could not start. Retry or finish the walk with the camera.');
       setError(err.message);
     } finally {
       setBusy('');
@@ -379,8 +416,10 @@ export function Capture({ session, live, liveError, go, activeId, onRefresh }) {
           <Plus size={16} /> New session
         </Action>
       </div>
-      <CalibrationLink profile={preflight.data?.active} go={go} />
-      {draft && (
+      {withCamera && <WalkCamera session={session} mode={mode} state={state} camera={camera}
+        recorder={recorder} external={external} setExternal={setExternal} go={go} onSaved={onRefresh} />}
+      {!cameraOnly && <CalibrationLink profile={preflight.data?.active} go={go} />}
+      {!cameraOnly && draft && (
         <Section
           title="Connect the hardware"
           subtitle={
@@ -479,22 +518,32 @@ export function Capture({ session, live, liveError, go, activeId, onRefresh }) {
                 busy={busy === 'start'}
                 disabled={
                   Boolean(busy) || activeOther || !refReady || (participant && !preflight.data?.ready)
+                    || (mode === 'combined' && !external && camera.phase !== 'ready')
                 }
                 onClick={start}
               >
-                <Play size={16} /> Start recording
+                <Play size={16} /> {mode === 'combined' ? (external ? 'Start wearable recording' : 'Start camera and wearables') : 'Start recording'}
               </Action>
-              <Action onClick={() => go('markers', { session: session.id })}>
+              {!withCamera && session.consent_video && <Action onClick={() => go('markers', { session: session.id })}>
                 <Camera size={16} /> Camera markers
-              </Action>
+              </Action>}
             </div>
           </div>
         </Section>
       )}
-      <Problem message={error || liveError || live?.error} />
-      {!draft && (
+      <Problem message={error || (!cameraOnly && (liveError || live?.error))} />
+      {mode === 'combined' && live?.camera_handshake === 'camera_timeout_wearables_started' && (
+        <div className="notice" role="status">
+          The pods reached the camera timeout and started recording. Check the saved clip and its shared impacts before comparing the two timelines.
+        </div>
+      )}
+      {!cameraOnly && !draft && (
         <>
           <Cue session={session} live={live} />
+          {active && mode === 'combined' && <details className="walk-signal-drawer">
+            <summary>Live wearable signals and packets · Thigh {live?.pods?.['KS-THIGH']?.packets ?? 0} · Shank {live?.pods?.['KS-SHANK']?.packets ?? 0}</summary>
+            <Monitor session={session} live={live} error={liveError} go={go} inline />
+          </details>}
           <Section
             title={active ? 'Recording controls' : 'Session actions'}
             subtitle={

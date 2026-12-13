@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import "./markers.css";
+import { PoseOverlay } from "./PoseOverlay.jsx";
+import { AnalysisPanel, AlignmentPlot, usePose, cameraRequest as request } from "./PoseAnalysis.jsx";
+import { LiveCamera, ShankCuePicker } from "./WalkCamera.jsx";
 
 const POINTS = {
   hip: "Hip", knee: "Knee", ankle: "Ankle",
@@ -14,15 +17,6 @@ const LINKS = [
 const EMPTY = { facing: null, frames: {}, events: [], cues: [] };
 const LIMIT_BYTES = 100 * 1024 * 1024;
 const TIME_LABEL = (time) => `${time.toFixed(3)} s`;
-
-async function request(url, options = {}) {
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...options });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Camera request failed (${response.status}).`);
-  }
-  return response.json();
-}
 
 function fromVersion(version) {
   if (!version) return EMPTY;
@@ -81,7 +75,7 @@ function EmptyCamera({ title, children }) {
   return <div className="km-empty"><h2>{title}</h2><p>{children}</p></div>;
 }
 
-function CameraWorkspace({ session, onSaved }) {
+function CameraWorkspace({ session, onSaved, go }) {
   const base = `/api/sessions/${encodeURIComponent(session.id)}/markers`;
   const [catalog, setCatalog] = useState({ clips: [], shank_elapsed_max_s: null });
   const [selected, setSelected] = useState("");
@@ -105,7 +99,8 @@ function CameraWorkspace({ session, onSaved }) {
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const webcam = useRef(null);
+  const [tab, setTab] = useState("analysis");
+  const [showPose, setShowPose] = useState(true);
   const preview = useRef(null);
   const capture = useRef(null);
   const streamRef = useRef(null);
@@ -113,6 +108,7 @@ function CameraWorkspace({ session, onSaved }) {
   const alive = useRef(false);
   const file = useRef(null);
   const clipUrl = selected ? `${base}/clip/${selected}` : "";
+  const pose = usePose(clipUrl, frame);
   const points = draft.frames[frame] || {};
   const activePoint = points[marker];
   const activeCue = draft.cues.find((cue) => cue.frame === frame);
@@ -137,7 +133,7 @@ function CameraWorkspace({ session, onSaved }) {
       setCatalog((current) => ({ ...data, clips: [
         ...current.clips, ...data.clips.filter((item) => !current.clips.some((local) => local.id === item.id)),
       ] }));
-      setSelected((current) => current || data.clips[0]?.id || "");
+      setSelected((current) => current || data.report_clip_id || data.clips[0]?.id || "");
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure.message);
     });
@@ -192,9 +188,6 @@ function CameraWorkspace({ session, onSaved }) {
     setCueLabel(activeCue?.label || "");
   }, [activeCue, frame]);
 
-  useEffect(() => {
-    if (webcam.current) webcam.current.srcObject = stream;
-  }, [stream]);
 
   async function upload(blob) {
     if (!blob.size || blob.size > LIMIT_BYTES) {
@@ -209,9 +202,11 @@ function CameraWorkspace({ session, onSaved }) {
         method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob,
       });
       if (!alive.current) return;
-      setCatalog((current) => ({ ...current, clips: [metadata, ...current.clips.filter((item) => item.id !== metadata.id)] }));
+      setCatalog((current) => ({ ...current, report_clip_id: metadata.id, clips: [metadata, ...current.clips.filter((item) => item.id !== metadata.id)] }));
       setSelected(metadata.id);
-      setNotice("Clip added to this session.");
+      setTab("analysis");
+      setNotice("Video saved. Tracking the walk on this laptop.");
+      onSaved?.();
     } catch (failure) {
       if (alive.current) setError(failure.message);
     } finally {
@@ -439,6 +434,15 @@ function CameraWorkspace({ session, onSaved }) {
     }
   }
 
+  async function selectReportClip() {
+    try {
+      await request(clipUrl + "/select", { method: "POST" });
+      setCatalog((s) => ({ ...s, report_clip_id: selected }));
+      setNotice("The report now uses this clip and its matching clock and course references.");
+      onSaved?.();
+    } catch (e) { setError(e.message); }
+  }
+
   const angle = clip ? flexion(points, draft.facing, clip.width, clip.height) : null;
   const editsDisabled = playing || Boolean(busy) || recording;
   const frameEditsDisabled = editsDisabled || readyFrame !== frameKey;
@@ -456,7 +460,9 @@ function CameraWorkspace({ session, onSaved }) {
               input.value = "";
             }} />
           <button type="button" disabled={Boolean(busy) || recording} onClick={() => file.current.click()}>Add video</button>
-          {!stream && <button type="button" disabled={Boolean(busy)} onClick={() => void enableCamera()}>Open camera</button>}
+          {!stream && (["combined", "camera"].includes(session.capture_mode) && session.state === "draft"
+            ? <button type="button" onClick={() => go("capture", { session: session.id })}>Record in Guided capture</button>
+            : <button type="button" disabled={Boolean(busy)} onClick={() => void enableCamera()}>Open camera</button>)}
         </div>
       </header>
 
@@ -467,7 +473,7 @@ function CameraWorkspace({ session, onSaved }) {
 
       {stream && (
         <div className="km-camera km-panel">
-          <video ref={webcam} autoPlay muted playsInline aria-label="Live local webcam preview" />
+          <LiveCamera id={session.id} leg={session.leg} stream={stream} />
           <div className="km-actions">
             {recording
               ? <button type="button" className="km-primary" onClick={() => {
@@ -498,14 +504,18 @@ function CameraWorkspace({ session, onSaved }) {
       )}
 
       {!clip && !selected && !stream && (
-        <EmptyCamera title="Add a side-view clip">Use a fixed camera and keep the selected leg in view. Mark shared taps near the beginning and end of the video and shank capture.</EmptyCamera>
+        <EmptyCamera title="Add a side-view clip">Record or upload a side view with one walker and both shoes in frame. KneeSense tracks visible joints and prepares the walking report automatically.</EmptyCamera>
       )}
 
       {clip && (
         <>
+          <div className="pa-tabs" aria-label="Video analysis tools">
+            {[["analysis", "Automatic tracking"], ["manual", "Review points & steps"], ...(session.capture_mode !== "camera" ? [["sync", "Camera & wearable sync"]] : [])].map(([id, label]) =>
+              <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+          </div>
           <div className="km-grid">
             <div className="km-panel km-player">
-              <div className={`km-view ${frameEditsDisabled ? "" : "km-placeable"}`} style={{ aspectRatio: `${clip.width} / ${clip.height}` }}>
+              <div className={`km-view ${tab === "manual" && !frameEditsDisabled ? "km-placeable" : ""}`} style={{ aspectRatio: `${clip.width} / ${clip.height}` }}>
                 <video ref={preview} src={`${clipUrl}/video`} playsInline preload="none" muted
                   className={playing ? "" : "km-hidden"} aria-label="Review video"
                   onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
@@ -516,11 +526,12 @@ function CameraWorkspace({ session, onSaved }) {
                   }} />
                 {!playing && <img key={frameKey} src={`${clipUrl}/frame/${frame}`} alt={`Review frame ${frame + 1}`} draggable={false}
                   onLoad={() => setReadyFrame(frameKey)} onError={() => setError("This review frame could not load.")} />}
-                <Skeleton clip={clip} points={points} active={marker} onPoint={frameEditsDisabled ? undefined : (event) => {
+                {showPose && <PoseOverlay sides={pose.row?.sides} width={clip.width} height={clip.height} labelSide={session.leg} />}
+                {tab === "manual" && <Skeleton clip={clip} points={points} active={marker} onPoint={frameEditsDisabled ? undefined : (event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
                   const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
                   if (x >= 0 && x < 1 && y >= 0 && y < 1) place({ x, y, source: "manual", reviewed: true });
-                }} />
+                }} />}
               </div>
               <div className="km-timeline">
                 <input type="range" min="0" max={clip.frame_count - 1} value={frame} aria-label="Review frame"
@@ -529,14 +540,19 @@ function CameraWorkspace({ session, onSaved }) {
                   <button type="button" onClick={() => setCurrentFrame(frame - 1)} disabled={frame === 0 || Boolean(busy)}>Previous</button>
                   <button type="button" onClick={play} disabled={Boolean(busy)}>{playing ? "Pause" : "Play"}</button>
                   <button type="button" onClick={() => setCurrentFrame(frame + 1)} disabled={frame === clip.frame_count - 1 || Boolean(busy)}>Next</button>
+                  <label className="pa-switch"><input type="checkbox" checked={showPose} onChange={(e) => setShowPose(e.target.checked)} /> Show skeleton</label>
                   <span className="km-time">Frame {frame + 1}/{clip.frame_count} · {TIME_LABEL(clip.frame_times_s[frame])}</span>
                 </div>
               </div>
             </div>
 
-            <div className="km-panel km-tools">
+            {tab === "analysis" && <AnalysisPanel clip={clip} clipUrl={clipUrl} state={pose.state} row={pose.row} retry={pose.retry}
+              frame={frame} onFrame={setCurrentFrame} onScope={(v) => { pose.setScope(v); onSaved?.(); }}
+              inReport={catalog.report_clip_id === selected} onSelectClip={selectReportClip}
+              onReport={() => go("reports", { session: session.id })} onSeek={(s) => setCurrentFrame(frameAt(clip.frame_times_s, s))} />}
+            {tab === "manual" && <div className="km-panel km-tools">
               <fieldset disabled={frameEditsDisabled}>
-                <legend>Landmarks</legend>
+                <legend>Review anatomical landmarks</legend>
                 <label>Point <select aria-label="Point" value={marker} onChange={(event) => setMarker(event.target.value)}>
                   {Object.entries(POINTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select></label>
@@ -567,11 +583,9 @@ function CameraWorkspace({ session, onSaved }) {
                 </label>
                 {angle !== null && <p className="km-angle">Signed knee flexion <strong>{angle.toFixed(1)}°</strong></p>}
               </fieldset>
-            </div>
-          </div>
+            </div>}
 
-          <div className="km-grid km-bottom">
-            <div className="km-panel km-tools">
+            {tab === "manual" && <div className="km-panel km-tools">
               <fieldset disabled={frameEditsDisabled}>
                 <legend>Foot events</legend>
                 <label>Event leg
@@ -596,14 +610,17 @@ function CameraWorkspace({ session, onSaved }) {
                   ))}
                 </ul>
               </fieldset>
-            </div>
+            </div>}
 
-            <div className="km-panel km-tools">
+            {tab === "sync" && <div className="km-panel km-tools">
               <fieldset disabled={frameEditsDisabled}>
-                <legend>Camera ↔ shank sync</legend>
+                <legend>Align the shared taps</legend>
                 <p>Select the video frame for a shared physical cue, then enter seconds from the first sample of this session’s shank device clock. Add a third cue to check residual error.</p>
                 <p>{catalog.shank_elapsed_max_s === null ? "Shank timing will be checked when a valid capture is available." : `Shank capture: 0–${TIME_LABEL(catalog.shank_elapsed_max_s)}`}</p>
                 <div><button type="button" onClick={() => void refreshTiming()}>Refresh shank timing</button></div>
+                <ShankCuePicker candidates={catalog.shank_cue_candidates} clip={clip}
+                  onFind={(seconds) => setCurrentFrame(frameAt(clip.frame_times_s, seconds))}
+                  onSelect={(cue) => { setShankCue(String(cue.shank_elapsed_s)); setCueLabel(cue.label); }} />
                 <form className="km-cue-fields" onSubmit={addCue}>
                   <label>Shank elapsed (s)<input type="number" min="0" step="any" value={shankCue} onChange={(event) => setShankCue(event.target.value)} required /></label>
                   <label>Cue label<input type="text" maxLength={80} value={cueLabel} onChange={(event) => setCueLabel(event.target.value)} placeholder="Start tap" /></label>
@@ -628,11 +645,12 @@ function CameraWorkspace({ session, onSaved }) {
                     {saved.sync.reason && `. ${saved.sync.reason}`}
                   </p>
                 )}
+                {!dirty && <AlignmentPlot clipUrl={clipUrl} revision={versionId + pose.state.state + JSON.stringify(pose.state.selection || {})} duration={clip.last_frame_s} />}
               </fieldset>
-            </div>
+            </div>}
           </div>
 
-          <footer className="km-save">
+          {(tab !== "analysis" || dirty) && <footer className="km-save">
             {versions.length > 0 && (
               <label>Annotation version
                 <select aria-label="Annotation version" value={versionId} disabled={Boolean(busy)} onChange={(event) => void loadVersion(event.target.value)}>
@@ -647,17 +665,17 @@ function CameraWorkspace({ session, onSaved }) {
               )}
               <button type="button" className="km-primary" disabled={editsDisabled || !dirty} onClick={() => void save()}>Save annotation version</button>
             </div>
-          </footer>
+          </footer>}
         </>
       )}
     </section>
   );
 }
 
-export default function Markers({ session, onSaved }) {
+export default function Markers({ session, onSaved, go }) {
   if (!session) return <EmptyCamera title="Select a session">Choose a session in the workspace to record, review or annotate its camera clips.</EmptyCamera>;
   if (session.consent_video !== true) {
     return <EmptyCamera title="Video consent is unavailable">Enable video for this session only after consent has been recorded.</EmptyCamera>;
   }
-  return <CameraWorkspace key={session.id} session={session} onSaved={onSaved} />;
+  return <CameraWorkspace key={session.id} session={session} onSaved={onSaved} go={go} />;
 }

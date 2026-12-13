@@ -165,6 +165,7 @@ class Store:
         )
         if fields.get("participant_id") and person is None:
             raise ValueError("Choose an existing participant.")
+        fields = {"capture_mode": "wearables", **fields}
         record = dict(
             fields,
             id=session_id,
@@ -192,7 +193,7 @@ class Store:
     @staticmethod
     def decode_session(row):
         return dict(
-            json.loads(row["document"]), state=row["state"], quality=row["quality"]
+            {"capture_mode": "wearables", **json.loads(row["document"])}, state=row["state"], quality=row["quality"]
         )
 
     def session(self, sid):

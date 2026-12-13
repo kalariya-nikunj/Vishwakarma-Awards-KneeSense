@@ -12,11 +12,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StrictBool
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from . import capture, integrations, markers, preflight, reports
+from . import ai_key, capture, integrations, markers, preflight, reports
+from .pose_jobs import PoseJobs
 from .store import Conflict, Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,7 @@ class Participant(BaseModel):
 
 
 class SessionIn(BaseModel):
+    capture_mode: Literal["wearables", "camera", "combined"] = "wearables"
     participant_id: str | None = None
     leg: Literal["left", "right"] | None = None
     protocol: Literal["bench", "sync", "rig", "walk", "chair", "flexion"]
@@ -82,7 +84,17 @@ class SessionIn(BaseModel):
     duration_s: int | None = Field(default=None, ge=1, le=3600)
 
 
+class AIRequest(BaseModel):
+    consent_ai: StrictBool = False
+
+
+class CameraCourse(BaseModel):
+    clip_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    crossings_s: list[float] = Field(min_length=2, max_length=2)
+
+
 class Start(BaseModel):
+    camera_handshake: bool = False
     addresses: dict[str, str | None] = Field(default_factory=dict)
     standing_goniometer_deg: float | None = Field(default=None, ge=-90, le=180)
     goniometer_same_zero_pose: bool = False
@@ -112,6 +124,11 @@ def create_app(home=None, hub=None):
     processing = set()
     session_lock = asyncio.Lock()
     cloud_configured = integrations.cloud_available()
+    operator_ai_key = os.environ.get("OPENAI_API_KEY")
+
+    def enable_ai(key):
+        nonlocal operator_ai_key
+        operator_ai_key = key
 
     def resolve(sid):
         s = store.session(sid)
@@ -155,6 +172,21 @@ def create_app(home=None, hub=None):
     def sessions(code=None):
         return [reconcile(s) for s in store.sessions(code)]
 
+    def camera_saved(sid):
+        s, folder = resolve(sid)
+        if s.get("capture_mode") == "camera":
+            clip = markers.report_clip(folder)
+            result = markers.pose_scope(clip).get("report") if clip else None
+            quality = {"ready": "pass", "partial": "review", "insufficient": "withheld"}.get((result or {}).get("status"), "pending")
+            store.update(sid, "complete", quality)
+
+    def pose_finished(clip, result):
+        selected = markers.report_clip(store.sessions_dir / clip["session_id"])
+        if selected and selected.name == clip["id"]:
+            camera_saved(clip["session_id"])
+
+    jobs = PoseJobs(pose_finished)
+
     @asynccontextmanager
     async def lifespan(app):
         # A second service must not release another process's BLE reservation after startup.
@@ -169,12 +201,18 @@ def create_app(home=None, hub=None):
                 ) from exc
             for old in store.sessions():
                 reconcile(old, recover=True)
+            local_keys = await ai_key.listen(store.home, enable_ai)
             try:
                 yield
             finally:
+                if local_keys:
+                    local_keys.close()
+                    await local_keys.wait_closed()
+                    (store.home / ai_key.SOCKET_NAME).unlink(missing_ok=True)
                 for s in sessions():
                     if s["state"] in LIVE:
                         await hub.stop(s["id"])
+                await run_in_threadpool(jobs.close)
 
     app = FastAPI(
         title="KneeSense Round 3",
@@ -246,7 +284,7 @@ def create_app(home=None, hub=None):
             "operator": user,
             "active_session_id": active,
             "firebase_enabled": cloud_configured,
-            "ai_enabled": bool(os.environ.get("OPENAI_API_KEY")),
+            "ai_enabled": bool(operator_ai_key),
             "protocols": protocols,
         }
 
@@ -301,6 +339,12 @@ def create_app(home=None, hub=None):
             raise ValueError(
                 "Choose a consenting participant and their instrumented side."
             )
+        if input.capture_mode in ("camera", "combined"):
+            if protocol != "walk":
+                raise ValueError("Choose the comfortable walking protocol for a camera capture mode.")
+            person = store.participant(input.participant_id)
+            if not person or person.get("consent_video") is not True:
+                raise ValueError("Choose a participant with recorded video consent for a camera session.")
         default = capture.DEFAULT_DURATIONS[protocol]
         data["duration_s"] = input.duration_s or default
         if (
@@ -308,7 +352,9 @@ def create_app(home=None, hub=None):
             and data["duration_s"] != default
         ):
             raise ValueError(f"The {protocol} protocol takes {default} seconds.")
-        if protocol in ("walk", "flexion") and data["duration_s"] < 25:
+        if input.capture_mode in ("camera", "combined") and data["duration_s"] > 175:
+            raise ValueError("Allow up to 175 seconds for a session with the camera.")
+        if input.capture_mode != "camera" and protocol in ("walk", "flexion") and data["duration_s"] < 25:
             raise ValueError("Allow at least 25 seconds for the two cue groups.")
         return store.add_session(data)
 
@@ -349,6 +395,8 @@ def create_app(home=None, hub=None):
         async with session_lock:
             sessions()
             s, folder = resolve(sid)
+            if s["capture_mode"] == "camera":
+                raise Conflict("Use Record camera or Add video in this camera-only session.")
             addresses = {k: v for k, v in input.addresses.items() if v}
             profile = None
             if s["protocol"] in WEAR:
@@ -391,6 +439,7 @@ def create_app(home=None, hub=None):
                     }
                     reports.write(folder / "zero_reference.json", ref)
                     s = dict(s, reference=ref)
+                s = dict(s, camera_handshake=input.camera_handshake and s.get("capture_mode") == "combined")
                 await hub.start(folder, s, addresses)
             except Exception:
                 store.update(
@@ -398,6 +447,13 @@ def create_app(home=None, hub=None):
                 )
                 raise
         return hub.snapshot(sid)
+
+    @app.post("/api/sessions/{sid}/camera-ready")
+    async def camera_ready(sid: str):
+        s, _ = resolve(sid)
+        if s["capture_mode"] != "combined":
+            raise Conflict("A camera handshake belongs to a combined recording.")
+        return hub.camera_ready(sid)
 
     @app.post("/api/sessions/{sid}/stop")
     async def stop(sid: str):
@@ -487,6 +543,8 @@ def create_app(home=None, hub=None):
             or s["protocol"] not in WEAR
         ):
             raise Conflict("Finish the participant recording first.")
+        if s["capture_mode"] == "camera":
+            raise Conflict("Camera-only measurements are calculated from the saved video.")
         if sid in processing:
             raise Conflict("This session is being processed.")
         processing.add(sid)
@@ -548,11 +606,19 @@ def create_app(home=None, hub=None):
         return reports.report(
             store,
             reconcile(s),
-            markers.marker_summary(folder) if s.get("consent_video") else {},
+            markers.marker_summary(folder, jobs) if s.get("consent_video") else {},
         )
 
     @app.get("/api/sessions/{sid}/report")
     def get_report(sid: str):
+        return load_report(sid)
+
+    @app.post("/api/sessions/{sid}/camera-course")
+    def camera_course(sid: str, input: CameraCourse):
+        s, folder = resolve(sid)
+        if not s.get("consent_video") or s["protocol"] != "walk" or not s.get("participant_id"):
+            raise HTTPException(403, "This needs a walking session with video consent.")
+        reports.save_camera_course(folder, s, markers.marker_summary(folder, jobs), input.clip_id, input.crossings_s)
         return load_report(sid)
 
     @app.get("/api/sessions/{sid}/files/{name}")
@@ -570,8 +636,10 @@ def create_app(home=None, hub=None):
     @app.get("/api/sessions/{sid}/export")
     def export(sid: str):
         s, folder = resolve(sid)
-        if reconcile(s)["state"] in (*LIVE, "draft"):
-            raise Conflict("Finish recording before exporting the session.")
+        state = reconcile(s)["state"]
+        selected = markers.report_clip(folder) if s.get("consent_video") else None
+        if state in LIVE or (state == "draft" and not (selected and (selected / "pose_report.json").is_file())):
+            raise Conflict("Finish the wearable recording or camera analysis before exporting the session.")
         with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as temp:
             path = Path(temp.name)
         try:
@@ -628,18 +696,19 @@ def create_app(home=None, hub=None):
             ) from exc
 
     @app.post("/api/sessions/{sid}/ai")
-    def ai(sid: str):
+    def ai(sid: str, input: AIRequest):
+        _, folder = resolve(sid)
         try:
-            return integrations.ai_reading_guide(load_report(sid))
+            return integrations.ai_reading_guide(load_report(sid), folder, consent_ai=input.consent_ai, api_key=operator_ai_key)
         except ValueError:
             raise
         except Exception as exc:
             raise HTTPException(
                 503,
-                "The AI reading guide is unavailable. The measured patient report is ready locally.",
+                "OpenAI could not finish the interpretation. Check the laptop’s connection, API key and API billing. The local movement report is available.",
             ) from exc
 
-    app.include_router(markers.create_router(resolve))
+    app.include_router(markers.create_router(resolve, jobs, camera_saved))
 
     @app.get("/{path:path}", include_in_schema=False)
     def frontend(path: str):

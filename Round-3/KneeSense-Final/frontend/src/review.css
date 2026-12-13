@@ -256,3 +256,99 @@
     break-inside: avoid;
   }
 }
+
+.rv-camera-facts,
+.rv-course summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.rv-camera-facts span,
+.rv-timing-note p,
+.rv-course > p {
+  color: #526579;
+}
+.rv-camera-facts b {
+  color: #155c61;
+}
+.rv-camera-timing,
+.joint-spread table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.rv-camera-timing td,
+.rv-camera-timing th,
+.joint-spread td,
+.joint-spread th {
+  text-align: left;
+  padding: 7px 4px;
+  border-bottom: 1px solid #e2eae9;
+}
+.joint-spread h4 {
+  margin: 17px 0 4px;
+}
+.joint-bar {
+  display: inline-block;
+  width: min(13vw, 85px);
+  height: 5px;
+  background: #e3eee9;
+  margin-left: 8px;
+  vertical-align: middle;
+  border-radius: 3px;
+}
+.joint-bar i {
+  display: block;
+  height: 100%;
+  background: #12877c;
+  border-radius: 3px;
+}
+.joint-bar.right i {
+  background: #657abe;
+}
+.rv-timing-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 15px;
+}
+.rv-timing-note svg {
+  flex-shrink: 0;
+  color: #137974;
+}
+.rv-timing-note p {
+  margin: 4px 0;
+}
+.rv-course summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.rv-kinematics {
+  margin: 16px 0;
+}
+.rv-kinematics summary {
+  color: #155c61;
+  font-weight: 650;
+  cursor: pointer;
+}
+.rv-kinematics small {
+  display: block;
+  color: #526579;
+  white-space: nowrap;
+}
+.rv-course video {
+  max-width: 100%;
+  width: 380px;
+  max-height: 300px;
+  display: block;
+  background: #142737;
+  border-radius: 9px;
+}
+@media (max-width: 500px) {
+  .joint-bar {
+    display: none;
+  }
+  .rv-course .ref-pair {
+    grid-template-columns: 1fr;
+  }
+}
