@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KneeSense coded session summary in Firestore",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version","session_id","participant_id","protocol","leg","visit_id","visit_date","decision","provenance","quality","measurements"],
+  "properties": {
+    "schema_version": {"const":1}, "session_id":{"type":"string","minLength":1},
+    "participant_id":{"type":"string","pattern":"^P[0-9]{2,}$"},
+    "protocol":{"enum":["bench","sync","rig","walk","chair","flexion"]},
+    "leg":{"enum":["left","right",null]}, "visit_id":{"type":"string"},
+    "visit_date":{"type":"string","format":"date"}, "provenance":{"const":"RECORDED"},
+    "decision":{"enum":["Complete","Repeat","Withheld","Pending"]},
+    "quality":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["check","status"],"properties":{"check":{"type":"string"},"status":{"type":"string"}}}},
+    "measurements":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["key","value","unit","source","n_strides","flags"],
+      "properties":{
+        "key":{"enum":["late_stance_min_knee_flexion_deg","stride_knee_rom_deg","walk_speed_m_s","stride_time_s","stance_time_s","swing_time_s","stance_pct","cadence_steps_min","manual_count","reference_deg"]},
+        "value":{"type":["number","null"]},"unit":{"type":"string"},"source":{"type":["string","null"]},
+        "n_strides":{"type":"integer","minimum":0},"flags":{"type":"array","items":{"type":"string"}}
+      }
+    }}
+  }
+}

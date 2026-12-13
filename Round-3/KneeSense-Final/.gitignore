@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+.env
+.env.*
+!.env.example
+*.sqlite*
+firebase-debug*.log
+.firebase/
+private-data/
+!frontend/dist/
+!frontend/dist/**

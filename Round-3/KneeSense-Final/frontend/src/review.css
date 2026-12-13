@@ -1,0 +1,258 @@
+.review-stack {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.review-stack .panel {
+  min-width: 0;
+}
+.rv-actions,
+.cal-card-top,
+.cal-status,
+.rv-success,
+.rv-file-list,
+.rv-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rv-actions.split,
+.cal-card-top {
+  justify-content: space-between;
+}
+.rv-kicker,
+.cal-card-top > span:last-child {
+  font-size: 12px;
+  font-weight: 650;
+  color: #526779;
+}
+.rv-lead {
+  background: linear-gradient(105deg, #f3faf9, #fff);
+}
+.rv-lead h2 {
+  margin: 10px 0 4px;
+}
+.rv-lead p,
+.rv-note,
+.cal-card p,
+.cal-status p,
+.rv-metric p,
+.cal-editor p {
+  color: #526579;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.rv-lead p {
+  margin: 4px 0;
+}
+.rv-measures,
+.cal-grid,
+.rv-grid,
+.cal-pod-grid,
+.ref-pair {
+  display: grid;
+  gap: 14px;
+}
+.rv-measures,
+.cal-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rv-metric {
+  background: #fff;
+  border: 1px solid #d9e4e4;
+  border-radius: 14px;
+  padding: 19px;
+}
+.rv-metric > span {
+  font-weight: 650;
+  font-size: 14px;
+}
+.rv-metric b {
+  font-size: 32px;
+  line-height: 1.5;
+  letter-spacing: -1px;
+  color: #124f55;
+}
+.rv-metric small {
+  color: #657d86;
+}
+.rv-metric p {
+  margin: 0;
+}
+.rv-tabs {
+  display: inline-flex;
+  border: 1px solid #d9e3e5;
+  background: #f3f6f7;
+  padding: 3px;
+  border-radius: 10px;
+}
+.rv-tabs button {
+  border: 0;
+  background: transparent;
+  padding: 8px 13px;
+  border-radius: 7px;
+  color: #526579;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.rv-tabs .selected {
+  background: #fff;
+  box-shadow: 0 1px 3px #1e435b29;
+  font-weight: 650;
+  color: #0f575a;
+}
+.rv-trace {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.rv-file-list a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px solid #d6e1e2;
+  border-radius: 7px;
+  font:
+    12px ui-monospace,
+    monospace;
+  color: #155960;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.cal-status {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+.rv-icon {
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  display: inline-grid;
+  place-items: center;
+  background: #e5f3f0;
+  color: #15776a;
+  border-radius: 11px;
+}
+.cal-status p,
+.cal-card p {
+  margin: 5px 0 12px;
+}
+.cal-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+.cal-card h2 {
+  font-size: 18px;
+  margin: 3px 0 0;
+}
+.cal-card .badge,
+.cal-card .btn {
+  align-self: flex-start;
+}
+.cal-card .field {
+  margin-top: auto;
+}
+.cal-card-top {
+  margin-bottom: 3px;
+}
+.rv-grid,
+.cal-pod-grid,
+.ref-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rv-range,
+.cal-pod-grid fieldset {
+  border: 1px solid #dae4e4;
+  border-radius: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.rv-range legend,
+.cal-pod-grid legend {
+  font-weight: 650;
+  font-size: 13px;
+}
+.rv-check,
+.cal-details summary {
+  cursor: pointer;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.rv-check input {
+  width: auto;
+}
+.cal-editor {
+  display: grid;
+  gap: 12px;
+}
+.cal-editor input[type="number"],
+.review-stack td input {
+  max-width: 110px;
+  width: 100%;
+}
+.rv-success {
+  color: #0f6656;
+  font-size: 14px;
+}
+.rv-note {
+  font-size: 13px;
+}
+.review-stack td {
+  vertical-align: top;
+}
+.review-stack .ref-pair {
+  margin: 8px 0;
+}
+.cal-details summary {
+  font-weight: 650;
+  color: #16675f;
+}
+.review-stack fieldset label {
+  margin: 6px 0;
+}
+@media (max-width: 900px) {
+  .cal-grid {
+    grid-template-columns: 1fr;
+  }
+  .cal-card {
+    display: block;
+  }
+  .cal-card .field {
+    margin: 12px 0;
+  }
+}
+@media (max-width: 700px) {
+  .rv-measures,
+  .rv-grid,
+  .cal-pod-grid {
+    grid-template-columns: 1fr;
+  }
+  .rv-metric {
+    padding: 12px;
+  }
+  .rv-metric b {
+    font-size: 24px;
+  }
+  .rv-range .ref-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media print {
+  .rv-actions,
+  nav,
+  aside,
+  header,
+  .cal-details,
+  button {
+    display: none !important;
+  }
+  .panel,
+  .rv-metric {
+    break-inside: avoid;
+  }
+}
