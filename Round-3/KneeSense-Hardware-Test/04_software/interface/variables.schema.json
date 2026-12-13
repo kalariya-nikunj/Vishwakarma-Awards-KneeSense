@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KneeSense laptop measurements v1",
+  "description": "Proposed analysis export for one coded participant at one visit. A trial file can include one source session. A visit file can combine multiple trial sessions. The companion README defines each measurement, its maturity and its missing-data rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "provenance", "participant", "leg", "visit_id", "visit_date", "session_ids", "measurements"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "provenance": {"enum": ["RECORDED", "SIMULATED"]},
+    "participant": {"type": "string", "pattern": "^P[0-9]{2,}$"},
+    "leg": {"enum": ["left", "right"], "description": "Instrumented side. Walking speed and chair count describe the person."},
+    "visit_id": {"$ref": "#/$defs/id"},
+    "visit_date": {"type": "string", "format": "date"},
+    "session_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}, "description": "Current visit sessions. Each row at trial level or below refers to one of these. Read the session and quality files under these IDs."},
+    "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1},
+    "index": {"type": "integer", "minimum": 1},
+    "count": {"type": "integer", "minimum": 0},
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "unit", "scope", "source", "n_strides", "flags"],
+      "properties": {
+        "name": {"type": "string"},
+        "value": {"type": ["number", "null"]},
+        "unit": {"type": "string"},
+        "scope": {"enum": ["step", "stride", "pass", "visit", "chair_trial"]},
+        "source": {"type": "string"},
+        "session_id": {"$ref": "#/$defs/id"},
+        "step_index": {"$ref": "#/$defs/index"},
+        "stride_index": {"$ref": "#/$defs/index"},
+        "site": {"enum": ["heel", "mt1", "mt5", "toe"]},
+        "n_strides": {"$ref": "#/$defs/count", "description": "Number of valid strides used for this value. Use 0 for measures independent of stride count."},
+        "n_passes": {"$ref": "#/$defs/count", "description": "Usable passes contributing to this visit value."},
+        "n_step_pairs": {"$ref": "#/$defs/count", "description": "Matched left/right step pairs in the asymmetry calculation."},
+        "baseline_visit_id": {"type": ["string", "null"], "minLength": 1},
+        "flags": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      },
+      "oneOf": [
+          {"properties": {"name": {"const": "late_stance_min_knee_flexion_deg"}, "unit": {"const": "deg"}, "source": {"const": "paired_imus_insole"}, "scope": {"enum": ["stride", "pass", "visit"]}}},
+          {"properties": {"name": {"enum": ["stride_knee_rom_deg", "swing_knee_excursion_deg", "loading_knee_excursion_deg"]}, "unit": {"const": "deg"}, "source": {"const": "paired_imus_insole"}, "scope": {"enum": ["stride", "pass", "visit"]}, "value": {"minimum": 0}}},
+          {"properties": {"name": {"const": "walk_speed_m_s"}, "unit": {"const": "m/s"}, "source": {"enum": ["course_stopwatch", "course_video"]}, "scope": {"enum": ["pass", "visit"]}, "value": {"exclusiveMinimum": 0}}},
+          {"properties": {"name": {"const": "walk_speed_change_m_s"}, "unit": {"const": "m/s"}, "source": {"enum": ["course_stopwatch", "course_video"]}, "scope": {"const": "visit"}}},
+          {"properties": {"name": {"enum": ["initial_contact_s", "foot_off_s", "next_initial_contact_s", "site_onset_s", "site_release_s"]}, "unit": {"const": "s"}, "source": {"const": "shank_insole"}, "scope": {"const": "stride"}, "value": {"minimum": 0}}},
+          {"properties": {"name": {"enum": ["stride_time_s", "stance_time_s", "swing_time_s"]}, "unit": {"const": "s"}, "source": {"const": "shank_insole"}, "scope": {"enum": ["stride", "pass"]}, "value": {"exclusiveMinimum": 0}}},
+          {"properties": {"name": {"const": "stance_pct"}, "unit": {"const": "%"}, "source": {"const": "shank_insole"}, "scope": {"enum": ["stride", "pass"]}, "value": {"minimum": 0, "maximum": 100}}},
+          {"properties": {"name": {"const": "cadence_steps_min"}, "unit": {"const": "steps/min"}, "source": {"const": "shank_insole"}, "scope": {"const": "pass"}, "value": {"exclusiveMinimum": 0}}},
+          {"properties": {"name": {"const": "site_peak_above_baseline_counts"}, "unit": {"const": "ADC counts"}, "source": {"const": "shank_insole"}, "scope": {"const": "stride"}, "value": {"minimum": 0, "maximum": 4095}}},
+          {"properties": {"name": {"const": "heel_to_forefoot_onset_ms"}, "unit": {"const": "ms"}, "source": {"const": "shank_insole"}, "scope": {"const": "stride"}, "value": {"minimum": 0}}},
+          {"properties": {"name": {"const": "chair_stands_30s"}, "unit": {"const": "count"}, "source": {"const": "thigh_imu"}, "scope": {"const": "chair_trial"}, "value": {"type": ["integer", "null"], "minimum": 0}}},
+          {"properties": {"name": {"enum": ["left_step_time_s", "right_step_time_s"]}, "unit": {"const": "s"}, "source": {"const": "bilateral_video"}, "scope": {"enum": ["step", "pass"]}, "value": {"exclusiveMinimum": 0}}},
+          {"properties": {"name": {"const": "step_time_asymmetry_pct"}, "unit": {"const": "%"}, "source": {"const": "bilateral_video"}, "scope": {"const": "pass"}, "value": {"exclusiveMinimum": -200, "exclusiveMaximum": 200}}},
+          {"properties": {"name": {"const": "double_support_pct"}, "unit": {"const": "%"}, "source": {"const": "bilateral_video"}, "scope": {"const": "stride"}, "value": {"minimum": 0, "maximum": 100}}},
+          {"properties": {"name": {"enum": ["left_step_length_m", "right_step_length_m"]}, "unit": {"const": "m"}, "source": {"const": "bilateral_video"}, "scope": {"enum": ["step", "pass"]}}},
+          {"properties": {"name": {"const": "stride_time_cv_pct"}, "unit": {"const": "%"}, "source": {"const": "shank_insole"}, "scope": {"const": "pass"}, "value": {"minimum": 0}}}
+      ],
+      "allOf": [
+        {"if": {"properties": {"scope": {"const": "visit"}}}, "then": {"required": ["n_passes"]}, "else": {"required": ["session_id"]}},
+        {"if": {"properties": {"scope": {"const": "stride"}}}, "then": {"required": ["stride_index"]}},
+        {"if": {"properties": {"scope": {"const": "step"}}}, "then": {"required": ["step_index"]}},
+        {"if": {"properties": {"name": {"enum": ["site_onset_s", "site_release_s", "site_peak_above_baseline_counts"]}}}, "then": {"required": ["site"]}, "else": {"not": {"required": ["site"]}}},
+        {"if": {"properties": {"name": {"const": "step_time_asymmetry_pct"}}}, "then": {"required": ["n_step_pairs"]}},
+        {"if": {"properties": {"name": {"const": "step_time_asymmetry_pct"}, "value": {"type": "number"}}}, "then": {"properties": {"n_step_pairs": {"minimum": 1}}}},
+        {"if": {"properties": {"scope": {"const": "visit"}, "value": {"type": "number"}}}, "then": {"properties": {"n_passes": {"minimum": 1}}}},
+        {"if": {"properties": {"scope": {"const": "stride"}, "value": {"type": "number"}}}, "then": {"properties": {"n_strides": {"const": 1}}}},
+        {"if": {"properties": {"name": {"const": "stride_time_cv_pct"}, "value": {"type": "number"}}}, "then": {"properties": {"n_strides": {"minimum": 2}}}},
+        {"if": {"properties": {"name": {"const": "walk_speed_change_m_s"}}}, "then": {"required": ["baseline_visit_id"], "if": {"properties": {"value": {"type": "number"}}}, "then": {"properties": {"baseline_visit_id": {"$ref": "#/$defs/id"}}}}},
+        {"if": {"properties": {"name": {"const": "walk_speed_m_s"}, "scope": {"const": "visit"}, "value": {"type": "number"}}}, "then": {"properties": {"n_passes": {"const": 3}}}},
+        {"if": {"properties": {"name": {"const": "walk_speed_change_m_s"}, "value": {"type": "number"}}}, "then": {"properties": {"n_passes": {"const": 3}}}},
+        {"if": {"properties": {"value": {"type": "null"}}}, "then": {"properties": {"flags": {"minItems": 1}}}}
+      ]
+    }
+  }
+}

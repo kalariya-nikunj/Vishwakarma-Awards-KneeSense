@@ -1,0 +1,20 @@
+{
+  "session_id": "BENCH_pattern_shank_01",
+  "participant": "",
+  "age_group": "",
+  "age": null,
+  "sex": "",
+  "height_cm": null,
+  "weight_kg": null,
+  "leg": "",
+  "task": "sync_bench",
+  "trial": 1,
+  "firmware_version": "ks-pod-1.0 TEST_PATTERN=1",
+  "sample_rate_hz": 100,
+  "accel_range_g": 8,
+  "gyro_range_dps": 2000,
+  "fsr_resistors_ohm": {"heel": 0, "mt1": 0, "mt5": 0, "toe": 0},
+  "mounting": "Bench packet check",
+  "reference": {"stopwatch_s": null, "video_file": "", "manual_count": null, "goniometer_deg": null},
+  "notes": "SIMULATED channel values from the physical board in firmware test-pattern mode. The resistors are unused in this mode."
+}

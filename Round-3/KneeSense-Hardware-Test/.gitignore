@@ -1,0 +1,6 @@
+.venv/
+.venv-hardware/
+__pycache__/
+*.pyc
+data/
+*.jsonl
